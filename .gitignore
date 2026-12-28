@@ -143,7 +143,7 @@ vite.config.ts.timestamp-*
 .vite/
 
 # Claude Code
-.claude/settings.local.json
+.claude/
 .DS_Store
 
 # Rulebook source documents — the published PDF lives with the website
