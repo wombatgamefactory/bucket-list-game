@@ -1,212 +1,94 @@
 // Bucket List: Scoring engine
-// Detects runs of 4+ matching cards, calculates scores
+// Runs of four and Field Notes. The one place where symbol matching is defined.
 
-// Helper: get card at position in grid
-function getCardAt(grid, cellIndex) {
-  return grid[cellIndex] || null;
+import { GRID_ROWS, GRID_COLS, cardAt, toIndex } from './grid.js';
+
+export const RUN_TYPES = ['habitat', 'diet'];
+export const WILD = 'WILD';
+
+// London cards use location / category in place of habitat / diet
+export function getSymbol(card, type) {
+  if (type === 'habitat') return card.habitat ?? card.location;
+  return card.diet ?? card.category;
 }
 
-// Helper: convert cellIndex to row, col
-function indexToRowCol(index) {
-  return {
-    row: Math.floor(index / 6),
-    col: index % 6,
-  };
+// A wild matches anything, including another wild
+export function symbolsMatch(a, b) {
+  return a === WILD || b === WILD || a === b;
 }
 
-// Helper: convert row, col to cellIndex
-function rowColToIndex(row, col) {
-  return row * 6 + col;
+// Do two cards match on the given symbol type, or on either if none is given?
+export function cardsMatch(a, b, type) {
+  if (type) return symbolsMatch(getSymbol(a, type), getSymbol(b, type));
+  return RUN_TYPES.some(t => cardsMatch(a, b, t));
 }
 
-// Helper: get symbol from card (handles both Australian/British and London Travel decks)
-function getHabitatSymbol(card) {
-  if (!card) return null;
-  return card.habitat !== undefined ? card.habitat : card.location;
+// Can these cards all count as the same symbol? (at most one distinct ordinary symbol)
+export function shareSymbol(cards, type) {
+  let first = null;
+  for (const card of cards) {
+    const symbol = getSymbol(card, type);
+    if (symbol === WILD) continue;
+    if (first !== null && symbol !== first) return false;
+    first = symbol;
+  }
+  return true;
 }
 
-function getDietSymbol(card) {
-  if (!card) return null;
-  return card.diet !== undefined ? card.diet : card.category;
-}
-
-// Check if two symbols can be part of the same run (both match or one is WILD)
-// WILD only matches within its own category (habitat WILD matches habitats, diet WILD matches diets)
-// WILD does NOT match other WILD cards
-function symbolsMatch(symbol1, symbol2) {
-  if (!symbol1 || !symbol2) return false;
-  // WILD doesn't match WILD
-  if (symbol1 === 'WILD' && symbol2 === 'WILD') return false;
-  // WILD matches any non-WILD symbol in its category
-  if (symbol1 === 'WILD' || symbol2 === 'WILD') return true;
-  // Otherwise, symbols must be exactly equal
-  return symbol1 === symbol2;
-}
-
-// Find all runs of 4+ in a line of cards
-// Returns array of { startIdx, length } where length >= 4
-// A run must have at least one non-WILD card to be valid
-function findRunsInLine(cards) {
-  const runs = [];
-  let currentRun = null;
-
-  for (let i = 0; i < cards.length; i++) {
-    if (cards[i] === null) {
-      // Empty cell breaks the run
-      if (currentRun && currentRun.length >= 4) {
-        runs.push(currentRun);
-      }
-      currentRun = null;
-    } else {
-      if (!currentRun) {
-        currentRun = { startIdx: i, length: 1, symbol: cards[i] };
-      } else if (symbolsMatch(currentRun.symbol, cards[i])) {
-        currentRun.length += 1;
-        // If the run symbol is WILD and we matched a concrete symbol, update to the concrete one
-        if (currentRun.symbol === 'WILD' && cards[i] !== 'WILD') {
-          currentRun.symbol = cards[i];
-        }
-      } else {
-        // Symbol changed, end current run
-        if (currentRun.length >= 4) {
-          runs.push(currentRun);
-        }
-        currentRun = { startIdx: i, length: 1, symbol: cards[i] };
-      }
+// Every window of four neighbouring cells in a row or column
+const WINDOWS = [];
+for (const [direction, dr, dc] of [['row', 0, 1], ['column', 1, 0]]) {
+  for (let row = 0; row + 3 * dr < GRID_ROWS; row++) {
+    for (let col = 0; col + 3 * dc < GRID_COLS; col++) {
+      WINDOWS.push({ direction, cells: [0, 1, 2, 3].map(i => ({ row: row + i * dr, col: col + i * dc })) });
     }
   }
-
-  // Don't forget the last run
-  if (currentRun && currentRun.length >= 4) {
-    runs.push(currentRun);
-  }
-
-  // Filter out runs that are only WILD cards (no concrete symbol)
-  return runs.filter(run => run.symbol !== 'WILD');
 }
 
-// Score a single line (row or column) by one symbol type
-// Returns total points for runs in that line
-// Handles both Australian/British (habitat/diet) and London Travel (location/category) decks
-function scoreLineBySymbol(grid, line, symbolType) {
-  const cards = line.map(idx => {
-    const card = getCardAt(grid, idx);
-    if (!card) return null;
-    // Support both Australian/British (habitat/diet) and London Travel (location/category)
-    if (symbolType === 'habitat') {
-      return card.habitat !== undefined ? card.habitat : card.location;
-    } else {
-      return card.diet !== undefined ? card.diet : card.category;
-    }
-  });
-
-  const runs = findRunsInLine(cards);
-  return runs.reduce((sum, run) => sum + (run.length - 3), 0);
-}
-
-// Calculate run score for entire grid
+// One entry in runs per scoring window; symbol is 'WILD' if all four are wild
 export function calculateRunScore(grid) {
+  const runs = [];
   let habitatScore = 0;
   let dietScore = 0;
-  const runs = [];  // Track all runs for debugging
 
-  // Score each row (5 rows, 6 cells wide)
-  for (let row = 0; row < 5; row++) {
-    const rowIndices = [];
-    for (let col = 0; col < 6; col++) {
-      rowIndices.push(rowColToIndex(row, col));
-    }
-
-    // Check habitat runs
-    const habitatCards = rowIndices.map(idx => getHabitatSymbol(getCardAt(grid, idx)));
-    const habitatRuns = findRunsInLine(habitatCards);
-    for (const run of habitatRuns) {
-      const cells = rowIndices.slice(run.startIdx, run.startIdx + run.length);
-      runs.push({ type: 'habitat', line: `row ${row}`, cells, symbol: run.symbol, length: run.length });
-      habitatScore += (run.length - 3);
-    }
-
-    // Check diet runs
-    const dietCards = rowIndices.map(idx => getDietSymbol(getCardAt(grid, idx)));
-    const dietRuns = findRunsInLine(dietCards);
-    for (const run of dietRuns) {
-      const cells = rowIndices.slice(run.startIdx, run.startIdx + run.length);
-      runs.push({ type: 'diet', line: `row ${row}`, cells, symbol: run.symbol, length: run.length });
-      dietScore += (run.length - 3);
+  for (const { direction, cells } of WINDOWS) {
+    const cards = cells.map(c => grid[toIndex(c)]);
+    if (cards.some(card => !card)) continue;
+    for (const type of RUN_TYPES) {
+      if (!shareSymbol(cards, type)) continue;
+      const symbol = cards.map(card => getSymbol(card, type)).find(s => s !== WILD) ?? WILD;
+      runs.push({ type, direction, cells: cells.map(c => ({ ...c })), symbol });
+      if (type === 'habitat') habitatScore++;
+      else dietScore++;
     }
   }
 
-  // Score each column (6 columns, 5 cells tall)
-  for (let col = 0; col < 6; col++) {
-    const colIndices = [];
-    for (let row = 0; row < 5; row++) {
-      colIndices.push(rowColToIndex(row, col));
-    }
-
-    // Check habitat runs
-    const habitatCards = colIndices.map(idx => getHabitatSymbol(getCardAt(grid, idx)));
-    const habitatRuns = findRunsInLine(habitatCards);
-    for (const run of habitatRuns) {
-      const cells = colIndices.slice(run.startIdx, run.startIdx + run.length);
-      runs.push({ type: 'habitat', line: `col ${col}`, cells, symbol: run.symbol, length: run.length });
-      habitatScore += (run.length - 3);
-    }
-
-    // Check diet runs
-    const dietCards = colIndices.map(idx => getDietSymbol(getCardAt(grid, idx)));
-    const dietRuns = findRunsInLine(dietCards);
-    for (const run of dietRuns) {
-      const cells = colIndices.slice(run.startIdx, run.startIdx + run.length);
-      runs.push({ type: 'diet', line: `col ${col}`, cells, symbol: run.symbol, length: run.length });
-      dietScore += (run.length - 3);
-    }
-  }
-
-  return {
-    habitatScore,
-    dietScore,
-    total: habitatScore + dietScore,
-  };
+  return { habitatScore, dietScore, total: habitatScore + dietScore, runs };
 }
 
-// Calculate Field Notes bonus
-// 1 point for each complete row/column where all cards are ticked
-export function calculateFieldNotesScore(grid, tickedCardIds) {
-  let bonusScore = 0;
+// Field Notes: every row and column that has a card and whose cards are all ticked.
+// Gaps are ignored.
+export function getFieldNotesLines(grid, tickedIds) {
+  const ticked = tickedIds instanceof Set ? tickedIds : new Set(tickedIds);
+  const lines = [];
 
-  // Check each row
-  for (let row = 0; row < 5; row++) {
-    const rowIndices = [];
-    for (let col = 0; col < 6; col++) {
-      rowIndices.push(rowColToIndex(row, col));
-    }
-
-    const rowCards = rowIndices.map(idx => getCardAt(grid, idx));
-    const hasEmpty = rowCards.some(card => card === null);
-    if (!hasEmpty) {
-      // Row is complete, check if all cards are ticked
-      const allTicked = rowCards.every(card => tickedCardIds.has(card.id));
-      if (allTicked) bonusScore += 1;
+  for (const [kind, count, length, at] of [
+    ['row', GRID_ROWS, GRID_COLS, (line, i) => ({ row: line, col: i })],
+    ['column', GRID_COLS, GRID_ROWS, (line, i) => ({ row: i, col: line })],
+  ]) {
+    for (let index = 0; index < count; index++) {
+      const cells = Array.from({ length }, (_, i) => at(index, i)).filter(c => cardAt(grid, c));
+      if (cells.length && cells.every(c => ticked.has(cardAt(grid, c).id))) {
+        lines.push({ kind, index, cells });
+      }
     }
   }
 
-  // Check each column
-  for (let col = 0; col < 6; col++) {
-    const colIndices = [];
-    for (let row = 0; row < 5; row++) {
-      colIndices.push(rowColToIndex(row, col));
-    }
+  return lines;
+}
 
-    const colCards = colIndices.map(idx => getCardAt(grid, idx));
-    const hasEmpty = colCards.some(card => card === null);
-    if (!hasEmpty) {
-      // Column is complete, check if all cards are ticked
-      const allTicked = colCards.every(card => tickedCardIds.has(card.id));
-      if (allTicked) bonusScore += 1;
-    }
-  }
-
-  return bonusScore;
+export function calculateFieldNotesScore(grid, tickedIds) {
+  return getFieldNotesLines(grid, tickedIds).length;
 }
 
 // Get highlighted cells for run visualization
@@ -214,70 +96,15 @@ export function calculateFieldNotesScore(grid, tickedCardIds) {
 export function getHighlightedCells(grid) {
   const highlighted = new Map(); // cellIndex -> Set of types
 
-  // Check rows for runs
-  for (let row = 0; row < 5; row++) {
-    const rowIndices = [];
-    for (let col = 0; col < 6; col++) {
-      rowIndices.push(rowColToIndex(row, col));
-    }
-
-    // Check habitat runs
-    const habitatCards = rowIndices.map(idx => getHabitatSymbol(getCardAt(grid, idx)));
-    const habitatRuns = findRunsInLine(habitatCards);
-    for (const run of habitatRuns) {
-      for (let i = 0; i < run.length; i++) {
-        const idx = rowIndices[run.startIdx + i];
-        if (!highlighted.has(idx)) highlighted.set(idx, new Set());
-        highlighted.get(idx).add('habitat');
-      }
-    }
-
-    // Check diet runs
-    const dietCards = rowIndices.map(idx => getDietSymbol(getCardAt(grid, idx)));
-    const dietRuns = findRunsInLine(dietCards);
-    for (const run of dietRuns) {
-      for (let i = 0; i < run.length; i++) {
-        const idx = rowIndices[run.startIdx + i];
-        if (!highlighted.has(idx)) highlighted.set(idx, new Set());
-        highlighted.get(idx).add('diet');
-      }
+  for (const run of calculateRunScore(grid).runs) {
+    for (const cell of run.cells) {
+      const index = toIndex(cell);
+      if (!highlighted.has(index)) highlighted.set(index, new Set());
+      highlighted.get(index).add(run.type);
     }
   }
 
-  // Check columns for runs
-  for (let col = 0; col < 6; col++) {
-    const colIndices = [];
-    for (let row = 0; row < 5; row++) {
-      colIndices.push(rowColToIndex(row, col));
-    }
-
-    // Check habitat runs
-    const habitatCards = colIndices.map(idx => getHabitatSymbol(getCardAt(grid, idx)));
-    const habitatRuns = findRunsInLine(habitatCards);
-    for (const run of habitatRuns) {
-      for (let i = 0; i < run.length; i++) {
-        const idx = colIndices[run.startIdx + i];
-        if (!highlighted.has(idx)) highlighted.set(idx, new Set());
-        highlighted.get(idx).add('habitat');
-      }
-    }
-
-    // Check diet runs
-    const dietCards = colIndices.map(idx => getDietSymbol(getCardAt(grid, idx)));
-    const dietRuns = findRunsInLine(dietCards);
-    for (const run of dietRuns) {
-      for (let i = 0; i < run.length; i++) {
-        const idx = colIndices[run.startIdx + i];
-        if (!highlighted.has(idx)) highlighted.set(idx, new Set());
-        highlighted.get(idx).add('diet');
-      }
-    }
-  }
-
-  return Array.from(highlighted.entries()).map(([cellIndex, types]) => ({
-    cellIndex,
-    types: Array.from(types),
-  }));
+  return Array.from(highlighted, ([cellIndex, types]) => ({ cellIndex, types: Array.from(types) }));
 }
 
 // Get preview of current score (for UI display during turn)

@@ -1,37 +1,55 @@
 // Bucket List: Game Engine
 // Pure game state and rules (no DOM, fully testable)
 
-import { AUSTRALIAN_BIRDS, BRITISH_BIRDS, LONDON_TRAVEL, HABITATS, DIETS } from './cards.js';
-import { calculateRunScore, calculateFieldNotesScore } from './scoring.js';
+import { AUSTRALIAN_BIRDS, BRITISH_BIRDS, LONDON_TRAVEL } from './cards.js';
+import { calculateRunScore, calculateFieldNotesScore, getSymbol, RUN_TYPES, WILD } from './scoring.js';
+import { emptyGrid, gridBounds, placeInGrid, validCellsFor } from './grid.js';
 
-// Create and initialize a new game
-export function createGame(playerConfigs, fieldNotesCount = 0, deckType = 'australian') {
+export { gridBounds, placeInGrid };
+
+// Cards that can never be ticked: the Paradise Parrot is extinct
+export const UNTICKABLE = {
+  australian: AUSTRALIAN_BIRDS.filter(card => card.name === 'Paradise Parrot').map(card => card.id),
+};
+
+const DECKS = { australian: AUSTRALIAN_BIRDS, british: BRITISH_BIRDS, london: LONDON_TRAVEL };
+
+// Fisher-Yates, on a copy
+function shuffle(items, rng) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+// Create and initialize a new game.
+// fieldNotes: a number (that many random ticks from the whole deck) or { ids: [...] }
+// options.rng: a replacement for Math.random
+export function createGame(playerConfigs, fieldNotes = 0, deckType = 'australian', options = {}) {
   // Validate input
-  if (playerConfigs.length < 1 || playerConfigs.length > 4) {
-    throw new Error('Game requires 1-4 players');
+  if (playerConfigs.length < 1 || playerConfigs.length > 5) {
+    throw new Error('Game requires 1-5 players');
   }
 
-  // Select deck
-  let BIRDS;
-  if (deckType === 'british') {
-    BIRDS = BRITISH_BIRDS;
-  } else if (deckType === 'london') {
-    BIRDS = LONDON_TRAVEL;
-  } else {
-    BIRDS = AUSTRALIAN_BIRDS;
-  }
+  const rng = options.rng || Math.random;
+  const cards = DECKS[deckType] || DECKS.australian;
 
   // Build the card deck: exactly 20 cards per player
-  const deck = [...BIRDS].sort(() => Math.random() - 0.5);
-  const deckSize = 20 * playerConfigs.length;
-  const gameDeck = deck.slice(0, deckSize);
+  const gameDeck = shuffle(cards, rng).slice(0, 20 * playerConfigs.length);
 
-  // Seed Field Notes: randomly mark some cards as ticked
-  const tickedCardIds = new Set();
-  if (fieldNotesCount > 0) {
-    const tickedBirds = deck.slice(0, fieldNotesCount);
-    tickedBirds.forEach(bird => tickedCardIds.add(bird.id));
+  // Field Notes belong to the whole deck of 100, not just to the cards in this game
+  const untickable = new Set(UNTICKABLE[deckType] || []);
+  const tickable = cards.map(card => card.id).filter(id => !untickable.has(id));
+  let ticked = [];
+  if (typeof fieldNotes === 'number') {
+    if (fieldNotes > 0) ticked = shuffle(tickable, rng).slice(0, fieldNotes);
+  } else if (fieldNotes?.ids) {
+    const wanted = new Set(fieldNotes.ids);
+    ticked = tickable.filter(id => wanted.has(id));
   }
+  const tickedCardIds = new Set(ticked);
 
   // Initialize players
   const players = playerConfigs.map((config, idx) => ({
@@ -39,7 +57,7 @@ export function createGame(playerConfigs, fieldNotesCount = 0, deckType = 'austr
     name: config.name || `Player ${idx + 1}`,
     isHuman: config.isHuman !== false,
     aiDifficulty: config.aiDifficulty || null,
-    grid: Array(30).fill(null),
+    grid: emptyGrid(),
     score: 0,
     fieldNotesScore: 0,
   }));
@@ -60,49 +78,65 @@ export function createGame(playerConfigs, fieldNotesCount = 0, deckType = 'austr
     turnsCompleted: 0,
     totalTurns: 20,
     pendingCard: null,
+    lastPlacement: null,
     deckType,
     fieldNotes: {
-      enabled: fieldNotesCount > 0,
+      enabled: tickedCardIds.size > 0,
       tickedCardIds,
     },
     canRefreshMarket: false,
-    marketRefreshOffered: false,
+    marketRefreshed: false, // once a turn
   };
 
   updateMarketRefreshFlag(gameState);
   return gameState;
 }
 
-// Update the canRefreshMarket flag based on current market
-function updateMarketRefreshFlag(gameState) {
-  const marketSymbols = new Map();
-
-  for (const card of gameState.market) {
-    // Count habitat occurrences
-    const habitat = card.habitat;
-    marketSymbols.set(habitat, (marketSymbols.get(habitat) || 0) + 1);
-
-    // Count diet occurrences
-    const diet = card.diet;
-    marketSymbols.set(diet, (marketSymbols.get(diet) || 0) + 1);
-  }
-
-  // Check if any symbol appears 3+ times
-  gameState.canRefreshMarket = Array.from(marketSymbols.values()).some(count => count >= 3);
-  gameState.marketRefreshOffered = false;
+// A copy that shares nothing with the original; the Set of ticks stays a Set
+export function cloneState(gameState) {
+  return structuredClone(gameState);
 }
 
-// Refresh the market (clears and refills from deck)
+// The symbols that three or more market cards share: [{ type, symbol, count }].
+// Wild stars don't count; a wild card's other symbol does.
+export function getRefreshMatches(market) {
+  const matches = [];
+  for (const type of RUN_TYPES) {
+    const counts = new Map();
+    for (const card of market) {
+      const symbol = getSymbol(card, type);
+      if (symbol !== WILD) counts.set(symbol, (counts.get(symbol) || 0) + 1);
+    }
+    for (const [symbol, count] of counts) {
+      if (count >= 3) matches.push({ type, symbol, count });
+    }
+  }
+  return matches;
+}
+
+// Update the canRefreshMarket flag based on current state
+function updateMarketRefreshFlag(gameState) {
+  gameState.canRefreshMarket =
+    gameState.gamePhase === 'draft' &&
+    !gameState.marketRefreshed &&
+    gameState.deck.length >= 5 &&
+    getRefreshMatches(gameState.market).length > 0;
+}
+
+// Refresh the market: the five go to the bottom of the deck, then five are dealt
 export function refreshMarket(gameState) {
   if (!gameState.canRefreshMarket) {
     throw new Error('Cannot refresh market');
   }
 
+  // The deck is drawn with pop(), so the bottom is the front of the array
+  gameState.deck.unshift(...gameState.market);
   gameState.market = [];
-  for (let i = 0; i < 5 && gameState.deck.length > 0; i++) {
+  for (let i = 0; i < 5; i++) {
     gameState.market.push(gameState.deck.pop());
   }
 
+  gameState.marketRefreshed = true;
   updateMarketRefreshFlag(gameState);
 }
 
@@ -120,55 +154,16 @@ export function draftCard(gameState, cardIndex) {
   gameState.pendingCard = card;
   gameState.market.splice(cardIndex, 1);
   gameState.gamePhase = 'place';
+  updateMarketRefreshFlag(gameState);
 }
 
-// Get valid placement cells (adjacent to existing cards)
-export function getValidPlacementCells(gameState) {
-  const player = gameState.players[gameState.currentPlayerIndex];
-  const grid = player.grid;
-  const valid = new Set();
-
-  // Check if grid is empty
-  const isEmpty = grid.every(cell => cell === null);
-  if (isEmpty) {
-    // First card can go anywhere
-    for (let i = 0; i < 30; i++) {
-      valid.add(i);
-    }
-    return Array.from(valid);
-  }
-
-  // Find all empty cells adjacent to filled cells
-  for (let i = 0; i < 30; i++) {
-    if (grid[i] !== null) continue; // Only check empty cells
-
-    // Check 4-adjacent neighbors
-    const row = Math.floor(i / 6);
-    const col = i % 6;
-
-    const neighbors = [
-      { r: row - 1, c: col }, // up
-      { r: row + 1, c: col }, // down
-      { r: row, c: col - 1 }, // left
-      { r: row, c: col + 1 }, // right
-    ];
-
-    for (const n of neighbors) {
-      if (n.r >= 0 && n.r < 5 && n.c >= 0 && n.c < 6) {
-        const nIdx = n.r * 6 + n.c;
-        if (grid[nIdx] !== null) {
-          valid.add(i);
-          break;
-        }
-      }
-    }
-  }
-
-  return Array.from(valid).sort((a, b) => a - b);
+// Cells where the player may place a card: [{ row, col }], row or col -1 meaning grow up / left
+export function getValidPlacementCells(gameState, playerIndex = gameState.currentPlayerIndex) {
+  return validCellsFor(gameState.players[playerIndex].grid);
 }
 
-// Place a card in the grid
-export function placeCard(gameState, cellIndex) {
+// Place the pending card
+export function placeCard(gameState, cell) {
   if (gameState.gamePhase !== 'place') {
     throw new Error('Not in place phase');
   }
@@ -177,14 +172,24 @@ export function placeCard(gameState, cellIndex) {
     throw new Error('No pending card');
   }
 
-  const validCells = getValidPlacementCells(gameState);
-  if (!validCells.includes(cellIndex)) {
+  const valid = getValidPlacementCells(gameState);
+  if (!cell || !valid.some(c => c.row === cell.row && c.col === cell.col)) {
     throw new Error('Invalid placement cell');
   }
 
-  // Place the card
+  // Place the card; the grid is re-normalised, which may move the cards already there
   const player = gameState.players[gameState.currentPlayerIndex];
-  player.grid[cellIndex] = gameState.pendingCard;
+  const shiftRows = Math.max(0, -cell.row);
+  const shiftCols = Math.max(0, -cell.col);
+  player.grid = placeInGrid(player.grid, cell, gameState.pendingCard);
+  gameState.lastPlacement = {
+    playerIndex: gameState.currentPlayerIndex,
+    cardId: gameState.pendingCard.id,
+    row: cell.row + shiftRows,
+    col: cell.col + shiftCols,
+    shiftRows,
+    shiftCols,
+  };
   gameState.pendingCard = null;
   gameState.turnsCompleted += 1;
 
@@ -197,11 +202,13 @@ export function placeCard(gameState, cellIndex) {
   if (gameState.deck.length === 0 && gameState.market.length === 0) {
     gameState.gamePhase = 'gameover';
     gameState.gameOver = true;
+    gameState.canRefreshMarket = false;
     calculateScores(gameState);
   } else {
     // Move to next player
     gameState.currentPlayerIndex = (gameState.currentPlayerIndex + 1) % gameState.players.length;
     gameState.gamePhase = 'draft';
+    gameState.marketRefreshed = false;
     updateMarketRefreshFlag(gameState);
   }
 }
@@ -228,7 +235,7 @@ export function getGameStatus(gameState) {
     totalTurns: gameState.totalTurns,
     cardsInDeck: gameState.deck.length,
     cardsInMarket: gameState.market.length,
-    canRefreshMarket: gameState.canRefreshMarket && !gameState.marketRefreshOffered,
+    canRefreshMarket: gameState.canRefreshMarket,
     gameOver: gameState.gameOver,
   };
 }
@@ -248,28 +255,26 @@ export function getPlayerScore(gameState, playerIndex) {
   };
 }
 
-// Get winner (highest score)
+// Highest score; a tie goes to the most ticked cards in the grid, then it is shared
 export function getWinner(gameState) {
   if (!gameState.gameOver) {
     return null;
   }
 
-  let maxScore = -1;
-  let winners = [];
-
-  for (const player of gameState.players) {
-    const totalScore = player.score + player.fieldNotesScore;
-    if (totalScore > maxScore) {
-      maxScore = totalScore;
-      winners = [player];
-    } else if (totalScore === maxScore) {
-      winners.push(player);
-    }
-  }
+  const results = gameState.players.map((player, idx) => ({
+    player,
+    score: getPlayerScore(gameState, idx).total,
+    ticks: player.grid.filter(card => card && gameState.fieldNotes.tickedCardIds.has(card.id)).length,
+  }));
+  const score = Math.max(...results.map(r => r.score));
+  const level = results.filter(r => r.score === score);
+  const mostTicks = Math.max(...level.map(r => r.ticks));
+  const winners = level.filter(r => r.ticks === mostTicks).map(r => r.player);
 
   return {
     players: winners,
-    score: maxScore,
+    score,
     isTie: winners.length > 1,
+    tiebreak: winners.length < level.length ? 'ticks' : null,
   };
 }

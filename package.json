@@ -5,6 +5,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
-    "dev": "npx http-server -p 9000 -c-1"
+    "dev": "npx http-server -p 9000 -c-1",
+    "test": "node --test tests/rules.test.mjs tests/bots.test.mjs"
   }
 }
