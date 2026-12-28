@@ -124,6 +124,7 @@ export function renderSetupScreen(container, onStart) {
         <footer class="bl-landing__footer">
           <p>A game by Dean Morris &middot;
              <a href="https://www.wombatgamefactory.com" target="_blank" rel="noopener">Wombat Game Factory</a></p>
+          <p>© 2026 Dean Morris. All rights reserved.</p>
           <p class="bl-landing__fineprint">Prototype art &mdash; a tabletop game in development.</p>
         </footer>
       </div>

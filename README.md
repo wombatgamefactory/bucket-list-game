@@ -93,9 +93,9 @@ console.log('✅ Basic flow works');
 "
 ```
 
-## License
+## Copyright
 
-This is a fan-made web version of **Bucket List: Australian Birds**, created with permission for demonstration purposes.
+© 2026 Dean Morris. All rights reserved. See [LICENSE](LICENSE).
 
 Physical game info: [Bucket List on BoardGameGeek](https://boardgamegeek.com/search/boardgame?search=bucket+list)
 
