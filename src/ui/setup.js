@@ -8,7 +8,7 @@
 //   { deck, count: 1-5, seats: [{ isHuman, aiDifficulty } x 5], notes: 'mine'|'random'|'none', random: n }
 
 import { deckBack } from './symbols.js';
-import { DECK_INFO, DIFFICULTIES, deckInfo } from './decks.js';
+import { DECK_INFO, DIFFICULTIES, deckInfo, titlePage } from './decks.js';
 import { openRules } from './rules-dialog.js';
 import { loadTicks, openFieldNotes, tickableCount, tickWords } from './field-notes.js';
 
@@ -117,6 +117,7 @@ export function renderSetup(root, { onStart, last = null }) {
 
   function drawDeck() {
     const info = deckInfo(setup.deck);
+    titlePage(setup.deck);
     for (const button of root.querySelectorAll('.deck-choice')) button.setAttribute('aria-pressed', String(button.dataset.deck === setup.deck));
     $('heroArt').src = deckBack(setup.deck);
     $('heroArt').alt = info.alt;

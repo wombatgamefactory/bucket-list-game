@@ -8,7 +8,7 @@ import { openRules } from './rules-dialog.js';
 import { openDialog } from './dialog.js';
 import { newAwards } from './awards.js';
 import { cardImage } from './symbols.js';
-import { DIFFICULTIES } from './decks.js';
+import { DIFFICULTIES, titlePage } from './decks.js';
 import { wait } from './dom.js';
 import { randomDraft, randomPlace } from '../bots/randomBot.js';
 import { basicDraft, basicPlace } from '../bots/basicBot.js';
@@ -25,9 +25,9 @@ const BOTS = {
 };
 
 // A computer player's turn, in ms: look at the market, point at a card, fly it over, pause
-const THINK = 320;
-const POINT = 340;
-const SETTLE = 160;
+const THINK = 250;
+const POINT = 280;
+const SETTLE = 120;
 
 const app = document.getElementById('app');
 const seedText = new URLSearchParams(location.search).get('seed');
@@ -74,6 +74,7 @@ function startGame(newConfig) {
   const options = seedText ? { rng: seededRandom(Number(seedText)) } : {};
   state = createGame(playerConfigs, fieldNotes, deck, options);
   startedAt = Date.now();
+  titlePage(deck);
 
   const computers = playerConfigs.filter(p => !p.isHuman);
   track('event', 'game_start', {
@@ -213,5 +214,10 @@ async function finishGame() {
   clearScreen();
   endScreen = renderEndScreen(app, finished, { onAgain: () => startGame(config), onSetup: showSetup });
 }
+
+// Reloading or leaving would lose a game: let the browser ask first
+window.addEventListener('beforeunload', event => {
+  if (table && !state.gameOver && (state.turnsCompleted > 0 || state.pendingCard)) event.preventDefault();
+});
 
 showSetup();

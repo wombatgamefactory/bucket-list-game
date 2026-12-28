@@ -27,8 +27,11 @@ export function openDialog({ title, body, actions = [], className = '', onClose 
     }, action.label))),
   );
 
-  // A click on the backdrop lands on the <dialog> itself
-  el.addEventListener('click', event => { if (event.target === el) el.close(); });
+  // A click on the backdrop lands on the <dialog> itself. It must start there too: the end
+  // of the long press that opened the dialog is no reason to close it.
+  let pressed = false;
+  el.addEventListener('pointerdown', event => { pressed = event.target === el; });
+  el.addEventListener('click', event => { if (event.target === el && pressed) el.close(); });
   el.addEventListener('close', () => { el.remove(); onClose?.(); });
   document.body.append(el);
   el.showModal();

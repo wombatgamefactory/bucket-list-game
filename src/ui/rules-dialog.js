@@ -62,7 +62,7 @@ const bar = (type, from, length) => {
 function figure(row, deckType, caption) {
   const { runs, total } = calculateRunScore(asGrid(row));
   const text = row.map(card => card?.name ?? 'an empty space').join(', ');
-  return h('figure', { class: 'rules__figure', 'aria-label': `${caption} ${total} points. Cards: ${text}.` },
+  return h('figure', { class: 'rules__figure', 'aria-label': `${caption} ${total} ${total === 1 ? 'point' : 'points'}. Cards: ${text}.` },
     h('div', { class: 'well' },
       h('div', { class: 'rules__row' }, row.map(card => cell(card, deckType, { ring: Boolean(card) && getSymbol(card, 'habitat') === WILD }))),
       runs.length > 0 && h('div', { class: 'rules__runs' }, runs.map(run => bar(run.type, run.cells[0].col, 4)))),

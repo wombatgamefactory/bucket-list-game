@@ -13,6 +13,11 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
+// Phones and upright tablets: one board at a time in the main area. Style.css, section 8,
+// uses the same two conditions.
+const small = window.matchMedia('(max-width: 899px), (max-height: 559px)');
+export const isCompact = () => small.matches;
+
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 export const reducedMotion = () => reduced.matches;
 

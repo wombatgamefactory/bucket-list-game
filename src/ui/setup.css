@@ -13,6 +13,7 @@
   min-height: 100vh;
   min-height: 100dvh;
 }
+.setup__title img, .deck-choice img { background: linear-gradient(135deg, var(--leaf-700), var(--leaf-800)); }
 .setup__title img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 2px var(--gold), 0 18px 50px rgb(0 0 0 / .6); }
 .setup__tagline { margin-top: 20px; font: 600 28px/1.25 var(--font-title); text-align: center; text-shadow: 0 2px 8px rgb(0 0 0 / .8); text-wrap: balance; }
 .setup__facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
@@ -76,7 +77,8 @@
 }
 
 @media (max-width: 899px) {
-  .setup { grid-template-columns: minmax(0, 560px); justify-content: center; grid-template-rows: none; min-height: 0; padding: 12px; }
+  /* The space at the end lets Start Game scroll clear of a cookie banner */
+  .setup { grid-template-columns: minmax(0, 560px); justify-content: center; grid-template-rows: none; min-height: 0; padding: 12px 12px 170px; }
   .setup__tagline { margin-top: 12px; font-size: 22px; }
   .setup__facts { margin-top: 8px; }
   .setup__panel { padding: 14px 14px 0; }

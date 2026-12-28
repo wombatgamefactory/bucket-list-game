@@ -39,6 +39,12 @@ export function createCard(card, { deckType, ticked = false, showBox = true, fac
     <img class="card__symbol card__symbol--habitat" src="${symbolIcon(card, 'habitat', deckType)}" alt="" draggable="false">
     <img class="card__symbol card__symbol--diet" src="${symbolIcon(card, 'diet', deckType)}" alt="" draggable="false">
     <span class="card__box">${ticked ? ICONS.tick : ''}</span>`;
+  // A quiet placeholder until the picture has arrived
+  const art = el.querySelector('.card__art');
+  if (!art.complete) {
+    el.classList.add('is-loading');
+    for (const event of ['load', 'error']) art.addEventListener(event, () => el.classList.remove('is-loading'), { once: true });
+  }
   const name = el.querySelector('.card__name');
   name.textContent = card.name;
   name.style.setProperty('--letters', Math.max(12, card.name.length)); // long names are set smaller

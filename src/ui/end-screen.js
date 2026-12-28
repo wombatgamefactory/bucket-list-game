@@ -4,7 +4,7 @@ import { getPlayerScore, getWinner } from '../engine/game.js';
 import { gridBounds } from '../engine/grid.js';
 import { CARD_RATIO } from './cardRenderer.js';
 import { GridView } from './grid-view.js';
-import { openGridDialog, playerTag, scoreStrip } from './board.js';
+import { openGridDialog, playerTag, scoreStrip, tagHtml } from './board.js';
 import { deckInfo } from './decks.js';
 import { ICONS } from './icons.js';
 import { h } from './dom.js';
@@ -57,7 +57,7 @@ export function renderEndScreen(root, state, { onAgain, onSetup }) {
       h('div', { class: 'result__head' },
         h('div', {},
           h('h2', { class: 'player__name' }, player.name),
-          h('span', { class: 'player__tag', html: `${player.isHuman ? ICONS.person : ICONS.computer}<span>${playerTag(state, player)}</span>` })),
+          h('span', { class: 'player__tag', html: tagHtml(state, player) })),
         won && !solo && h('span', { class: 'chip chip--gold', html: `${ICONS.trophy}<span>${winner.isTie ? 'Shares the win' : 'Winner'}</span>` })),
       scoreStrip(score, state.deckType, showNotes),
       board,

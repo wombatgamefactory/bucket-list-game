@@ -1,104 +1,51 @@
-# Bucket List: Australian Birds — Web Game
+# Bucket List: the browser game
 
-A browser-playable version of the tabletop card game **Bucket List: Australian Birds**. Draft birds from a shared market, build a 6×5 grid, and score points for runs of 4+ adjacent cards sharing the same habitat or diet symbol.
+A free browser version of the tabletop card game **Bucket List** by Dean Morris. Take a card, place it in your own grid, and score runs of four that share a habitat or a diet. Tick the birds you have really seen to score more.
 
-## Features
+**[Play it now](https://www.wombatgamefactory.com/bucket-list-game/)** · [About the game](https://www.wombatgamefactory.com/games/bucket_list.html)
 
-- **Pure ES6 modules** — No build step, no dependencies
-- **Responsive design** — Works on desktop, tablet, and mobile
-- **AI opponents** — Play against random or heuristic AI bots
-- **Field Notes** — Track birds you've personally seen (Field Notes variant)
-- **Live scoring** — See your score update as you build runs
-- **Beautiful UI** — Habitat-themed card colours, smooth transitions
+- Three decks: Australian Birds, British Birds and London.
+- 1 to 5 players, each a person or a computer player (Easy, Medium, Hard, Expert, Strategic).
+- **Field Notes:** tick the birds (or places) you have really seen in a picture gallery. The ticks stay in your browser. You can also tick some at random, or play without.
+- Works with a mouse, by touch and by keyboard, on a computer or a phone.
 
-## Play Online
+## The rules in short
 
-🎮 **[Play now on GitHub Pages](https://wombatgamefactory.github.io/bucket-list-game/)**
+1. **Take** one of the five face-up cards.
+2. **Place** it in your grid, touching the edge of a card already there. The grid can grow any way, up to 6 cards wide and 5 tall.
+3. The market is dealt back up to five. If three or more market cards share a habitat or a diet, you may first put all five on the bottom of the deck and deal five new ones (once a turn, with at least five cards in the deck; wilds don't count).
+
+Everyone places 20 cards. Then:
+
+- Every run of four side by side, in a row or column, that shares a habitat scores 1. The same goes for diet. Runs overlap, so five in a row score 2. A gold star is wild.
+- Every row or column in which each card is ticked scores 1. Empty spaces are ignored.
+- Most points wins. A tie goes to the player with the most ticked cards in their grid, then it is shared.
+
+The full rules, with diagrams, are in the game.
 
 ## Development
 
-### Local Play
+Plain ES modules: no build step and no dependencies.
 
 ```bash
-npm run dev
-# Open http://localhost:8080
+npm run dev    # serve the folder at http://localhost:9000
+npm test       # the rules and the computer players, about 10 seconds (Node 20 or later)
 ```
 
-The dev server uses `npx http-server` with no caching (`-c-1`), so changes to `style.css` and JavaScript are visible immediately. Just refresh the browser.
-
-### Game Rules
-
-**Setup:**
-- 2–5 players
-- Deal 20 cards per player from the shuffled deck (e.g. 60 cards for 3 players)
-- Create a 5-card face-up market
-
-**Turn:**
-1. **Draft** — Take one card from the market
-2. **Place** — Add it to your 6×5 grid (orthogonally adjacent to existing cards, or anywhere if it's your first)
-3. **Refill** — Market refills to 5 cards. _(Optional: if 3+ market cards share a symbol, you can refresh the entire market before drafting.)_
-
-**Scoring (at game end):**
-- **Runs of 4:** 1 point per run of 4 adjacent cards with the same habitat (or diet) symbol
-- **Overlapping:** A row of 5 matching cards scores 2 points (two overlapping runs of 4)
-- **Wild cards:** Match any symbol
-- **Field Notes (optional):** 1 bonus point for each complete row/column where every card is ticked
-
-## Architecture
-
 ```
-src/
-├── engine/
-│   ├── cards.js       — 100 Australian bird card data
-│   ├── game.js        — Pure game state & actions
-│   └── scoring.js     — Run detection & score calculation
-├── ui/
-│   ├── main.js        — Game flow & event handling
-│   ├── board.js       — DOM rendering
-│   └── cardRenderer.js — Card HTML generation
-└── bots/
-    ├── randomBot.js   — Random move selection
-    └── basicBot.js    — Heuristic AI (run-building strategy)
+index.html, style.css
+images/cards/    one WebP picture per card, loaded as needed
+images/ui/       symbols, card backs and backgrounds
+src/engine/      cards, rules and scoring; no page code
+src/bots/        the five computer players
+src/ui/          the start page, Field Notes page, table and end screen
+tests/           rules and computer player tests
 ```
 
-**Design principle:** Game engine is pure (no DOM, fully testable). UI layer is separate (reads state, fires events).
+Add `?seed=123` to the address to make a game repeatable while testing.
 
-## Customization
-
-### Add British Birds Edition
-
-1. Convert `bucket_list_british_birds_cards.csv` to a `BRITISH_BIRDS` constant in `src/engine/cards.js`
-2. Add a version selector on the setup screen
-3. Pass the selected card set to `createGame()`
-
-### Change Colors
-
-Edit the habitat/diet color maps in `src/engine/cards.js` and update `--habitat-*` and `--diet-*` CSS variables in `style.css`.
-
-### Analytics
-
-`index.html` loads the Wombat Game Factory Google Analytics 4 property (`G-FNNQF917JJ`), the same tag used on wombatgamefactory.com, alongside the CookieYes consent banner. `src/ui/main.js` sends `game_start` and `game_complete` events.
-
-## Testing
-
-All game logic is pure and testable:
-
-```bash
-node -e "
-import { createGame, draftCard, placeCard } from './src/engine/game.js';
-const game = createGame([{ name: 'Test', isHuman: true }], 0);
-draftCard(game, 0);
-placeCard(game, 0);
-console.log('✅ Basic flow works');
-"
-```
+`index.html` loads the Wombat Game Factory Google Analytics property behind the CookieYes consent banner. The game sends `game_start` and `game_complete`; it never sends anything typed by a player, nor the birds they have ticked.
 
 ## Copyright
 
 © 2026 Dean Morris. All rights reserved. See [LICENSE](LICENSE).
-
-Physical game info: [Bucket List on BoardGameGeek](https://boardgamegeek.com/search/boardgame?search=bucket+list)
-
----
-
-Made with ❤️ for bird enthusiasts and board game fans.

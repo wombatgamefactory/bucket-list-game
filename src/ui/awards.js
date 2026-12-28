@@ -43,18 +43,15 @@ export function newAwards(before, after, tickedIds, placement) {
   return [...groups.values()].map(({ type, points, lists }) => ({ type, points, cells: uniqueCells(lists) }));
 }
 
-// Scoring runs joined into lines, for the marks that stay on the board:
-// [{ type, direction, from: cell, to: cell }]
-export function runLines(grid) {
+// Every scoring run, for the marks that stay on the board. Runs that overlap in the same
+// line get different lanes, so five in a row shows as two runs, not one long one.
+// [{ type, direction, from: cell, to: cell, lane, count: lanes in that line }]
+export function runMarks(grid) {
   const lines = new Map();
-  for (const run of calculateRunScore(grid).runs) {
-    const key = `${run.type}:${run.direction}:${lineIndex(run)}`;
-    const from = run.cells[0];
-    const to = run.cells[3];
-    const line = lines.get(key);
-    // Two runs in one line of six always overlap, so one mark per line is enough
-    if (line) line.to = to;
-    else lines.set(key, { type: run.type, direction: run.direction, from, to });
+  for (const { type, direction, cells } of calculateRunScore(grid).runs) {
+    const key = `${type}:${direction}:${lineIndex({ direction, cells })}`;
+    if (!lines.has(key)) lines.set(key, []);
+    lines.get(key).push({ type, direction, from: cells[0], to: cells[3] });
   }
-  return [...lines.values()];
+  return [...lines.values()].flatMap(marks => marks.map((mark, lane) => ({ ...mark, lane, count: marks.length })));
 }

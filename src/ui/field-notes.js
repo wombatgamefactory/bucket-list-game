@@ -135,7 +135,17 @@ export function openFieldNotes(root, deck, { onDone }) {
   apply();
   page.querySelector('h1').focus({ preventScroll: true });
 
+  // The page has its own step in the browser's history, so Back returns to the start page.
+  // Done takes that step back too, and `popstate` does the leaving.
+  history.pushState({ page: 'field-notes' }, '');
+  window.addEventListener('popstate', close, { once: true });
+
   function leave() {
+    history.back();
+  }
+
+  function close() {
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
     seer.disconnect();
     onDone();
   }

@@ -8,7 +8,7 @@
 import { GRID_COLS, GRID_ROWS, cardAt, toCell } from '../engine/grid.js';
 import { getFieldNotesLines } from '../engine/scoring.js';
 import { CARD_RATIO, FULL_FACE_MIN, cardLabel, createCard, setFace } from './cardRenderer.js';
-import { runLines } from './awards.js';
+import { runMarks } from './awards.js';
 import { ICONS } from './icons.js';
 import { animate, h, wait } from './dom.js';
 
@@ -75,7 +75,7 @@ export class GridView {
     }
 
     this.updateSlots(slots, choosing);
-    this.runs = runLines(grid);
+    this.runs = runMarks(grid);
     this.notes = this.showNotes ? getFieldNotesLines(grid, ticked) : [];
     this.layout(first);
     this.updateTabStop();
@@ -152,7 +152,7 @@ export class GridView {
     const cols = range(shown, 'col');
 
     const fit = this.mode === 'fit';
-    const gap = fit ? clamp(5, width * 0.012, 12) : clamp(4, width * 0.018, 9);
+    const gap = fit ? clamp(5, width * 0.0135, 14) : clamp(4, width * 0.018, 9);
     const edge = this.showNotes ? 22 : fit ? 6 : 4;
     const frameCols = fit ? Math.max(5, cols.size) : GRID_COLS;
     const frameRows = fit ? Math.max(4, rows.size) : this.frameRows;
@@ -203,14 +203,18 @@ export class GridView {
 
   // Habitat runs are marked above a row or left of a column, diet runs below or to the right
   drawLines() {
-    const size = Math.max(2, Math.round(this.gap * 0.34));
-    const nodes = this.runs.map(({ type, direction, from, to }) => {
+    const size = Math.max(2, Math.round(this.gap * 0.22));
+    const nodes = this.runs.map(({ type, direction, from, to, lane, count }) => {
       const a = this.boxOf(from);
       const b = this.boxOf(to);
       const before = type === 'habitat';
+      // Overlapping runs lie side by side in the gap between the cards, the first one furthest
+      // out. Where the gap is too narrow, the rest go over the cards' edge.
+      const slot = Math.min(count, this.face === 'full' ? 2 : 1) - 1 - lane;
+      const out = size + (slot >= 0 ? 1 + slot * (size + 1) : 0.5 + slot * (size + 1.5));
       const box = direction === 'row'
-        ? { x: a.x, w: b.x + b.w - a.x, y: before ? a.y - size - 1 : a.y + a.h + 1, h: size }
-        : { y: a.y, h: b.y + b.h - a.y, x: before ? a.x - size - 1 : a.x + a.w + 1, w: size };
+        ? { x: a.x + 2, w: b.x + b.w - a.x - 4, y: before ? a.y - out : a.y + a.h + out - size, h: size }
+        : { y: a.y + 2, h: b.y + b.h - a.y - 4, x: before ? a.x - out : a.x + a.w + out - size, w: size };
       const el = h('span', { class: `run-mark run-mark--${type}` });
       place(el, box);
       return el;

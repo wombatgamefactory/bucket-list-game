@@ -35,6 +35,11 @@ export const DECK_INFO = {
 
 export const deckInfo = deckType => DECK_INFO[deckType] || DECK_INFO.australian;
 
+// The browser tab names the deck in play
+export function titlePage(deckType) {
+  document.title = `Bucket List: ${deckInfo(deckType).title} | Play Online`;
+}
+
 export const DIFFICULTIES = {
   easy: 'Easy',
   medium: 'Medium',
