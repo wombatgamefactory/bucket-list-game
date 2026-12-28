@@ -1,352 +1,217 @@
-// Bucket List: Main Game Flow
-// Orchestrates setup, gameplay, and UI updates
+// Bucket List: the flow of the game, from the start page to the end screen.
 
-import { createGame, draftCard, placeCard, refreshMarket, getValidPlacementCells, getWinner, getGameStatus } from '../engine/game.js';
-import { renderSetupScreen, renderGameScreen, renderEndScreen, updateMarketDisplay, updateGridDisplay, updateScoreDisplay, updateDeckInfo } from './board.js';
+import { cloneState, createGame, draftCard, getValidPlacementCells, getWinner, placeCard, refreshMarket } from '../engine/game.js';
+import { TableView } from './board.js';
+import { renderEndScreen } from './end-screen.js';
+import { renderSetup } from './setup.js';
+import { openRules } from './rules-dialog.js';
+import { openDialog } from './dialog.js';
+import { newAwards } from './awards.js';
+import { cardImage } from './symbols.js';
+import { DIFFICULTIES } from './decks.js';
+import { wait } from './dom.js';
 import { randomDraft, randomPlace } from '../bots/randomBot.js';
 import { basicDraft, basicPlace } from '../bots/basicBot.js';
 import { hardDraft, hardPlace } from '../bots/hardBot.js';
 import { expertDraft, expertPlace } from '../bots/expertBot.js';
 import { strategicDraft, strategicPlace } from '../bots/strategicBot.js';
 
-const app = document.getElementById('app');
-let gameState = null;
-let undoStack = [];
-let gameStartTime = null;
-
-// Processing time in ms for each difficulty (each doubles)
-const PROCESSING_TIMES = {
-  'easy': 800,
-  'medium': 1600,
-  'hard': 3200,
-  'expert': 6400,
-  'strategic': 4800,
+const BOTS = {
+  easy: [randomDraft, randomPlace],
+  medium: [basicDraft, basicPlace],
+  hard: [hardDraft, hardPlace],
+  expert: [expertDraft, expertPlace],
+  strategic: [strategicDraft, strategicPlace],
 };
 
-function getProcessingTime(difficulty) {
-  return PROCESSING_TIMES[difficulty] || 1000;
+// A computer player's turn, in ms: look at the market, point at a card, fly it over, pause
+const THINK = 320;
+const POINT = 340;
+const SETTLE = 160;
+
+const app = document.getElementById('app');
+const seedText = new URLSearchParams(location.search).get('seed');
+
+const track = (...args) => window.gtag?.(...args);
+
+// ?seed=123 makes a game repeatable, for testing (mulberry32)
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-// Helper function to restore Sets after JSON deserialization
-function restoreGameState(state) {
-  if (state && state.fieldNotes && state.fieldNotes.tickedCardIds) {
-    const tickedIds = state.fieldNotes.tickedCardIds;
-    // Convert whatever format it is (array, object, or Set) into a Set
-    if (tickedIds instanceof Set) {
-      // Already a Set, no conversion needed
-      return state;
-    } else if (Array.isArray(tickedIds)) {
-      // It's an array, convert to Set
-      state.fieldNotes.tickedCardIds = new Set(tickedIds);
-    } else if (typeof tickedIds === 'object' && tickedIds !== null) {
-      // It's an object (from JSON), extract the values as an array
-      state.fieldNotes.tickedCardIds = new Set(Object.values(tickedIds));
-    }
-  }
-  return state;
+let state = null;
+let beforeDraft = null; // the state before the pending card was taken, for Cancel
+let table = null;
+let endScreen = null;
+let config = null;
+let startedAt = 0;
+let session = 0;        // goes up when a game is left, so its timers stop
+
+function clearScreen() {
+  session += 1;
+  table?.destroy();
+  endScreen?.destroy();
+  table = null;
+  endScreen = null;
 }
 
-// Initialize on page load
-document.addEventListener('DOMContentLoaded', () => {
-  renderSetupScreen(app, onGameStart);
-});
+function showSetup() {
+  clearScreen();
+  renderSetup(app, { onStart: startGame, last: config });
+}
 
-// Game start handler
-function onGameStart(config) {
-  gameState = createGame(config.playerConfigs, config.fieldNotesCount, config.deck || 'australian');
-  gameStartTime = Date.now();
+// config: see setup.js. fieldNotes may be a number or { ids: [...] }.
+function startGame(newConfig) {
+  clearScreen();
+  config = newConfig;
+  const { playerConfigs, fieldNotes = 0, deck = 'australian' } = config;
+  const options = seedText ? { rng: seededRandom(Number(seedText)) } : {};
+  state = createGame(playerConfigs, fieldNotes, deck, options);
+  startedAt = Date.now();
 
-  // Fire analytics event
-  gtag?.('event', 'game_start', {
-    player_count: config.playerConfigs.length,
-    ai_players: config.playerConfigs.filter(p => !p.isHuman).length,
-    ai_difficulties: config.playerConfigs.filter(p => !p.isHuman).map(p => p.aiDifficulty).join(','),
-    field_notes_enabled: config.fieldNotesCount > 0,
-    deck: config.deck || 'australian',
+  const computers = playerConfigs.filter(p => !p.isHuman);
+  track('event', 'game_start', {
+    player_count: playerConfigs.length,
+    ai_players: computers.length,
+    ai_difficulties: computers.map(p => p.aiDifficulty).join(','),
+    field_notes_enabled: state.fieldNotes.enabled,
+    deck,
   });
 
-  startGameLoop();
+  table = new TableView(app, state, {
+    onTake: take,
+    onCancel: cancel,
+    onPlace: place,
+    onRefresh: refresh,
+    onRules: () => openRules(state.deckType),
+    onNewGame: confirmNewGame,
+  });
+  window.scrollTo(0, 0);
+  // With no person to begin, the big grid follows the turn; otherwise it starts with the first person
+  table.setFocus(Math.max(0, state.players.findIndex(p => p.isHuman)));
+  nextTurn();
 }
 
-// Helper: save scroll positions of all scrollable elements in player areas
-function saveScrollPositions() {
-  const positions = {};
-  // Check all player cells for any scrollable elements
-  for (let i = 0; i < 4; i++) {
-    const playerCell = document.getElementById(`playerCell${i}`);
-    if (!playerCell) continue;
-
-    // Save the player cell's scroll position
-    if (playerCell.scrollLeft > 0 || playerCell.scrollTop > 0) {
-      positions[`playerCell${i}`] = {
-        scrollLeft: playerCell.scrollLeft,
-        scrollTop: playerCell.scrollTop
-      };
-    }
-
-    // Also check for any grid elements that might be scrolling
-    const grid = playerCell.querySelector('.bl-grid');
-    if (grid && (grid.scrollLeft > 0 || grid.scrollTop > 0)) {
-      positions[`grid${i}`] = {
-        scrollLeft: grid.scrollLeft,
-        scrollTop: grid.scrollTop
-      };
-    }
-  }
-  return positions;
-}
-
-// Helper: restore scroll positions after re-render
-function restoreScrollPositions(positions) {
-  for (const [key, scroll] of Object.entries(positions)) {
-    let element;
-
-    if (key.startsWith('playerCell')) {
-      element = document.getElementById(key);
-    } else if (key.startsWith('grid')) {
-      const cellIndex = key.replace('grid', '');
-      const playerCell = document.getElementById(`playerCell${cellIndex}`);
-      element = playerCell ? playerCell.querySelector('.bl-grid') : null;
-    }
-
-    if (element) {
-      element.scrollLeft = scroll.scrollLeft;
-      element.scrollTop = scroll.scrollTop;
-    }
-  }
-}
-
-// Main game loop
-function startGameLoop() {
-  function updateDisplay() {
-    const container = app;
-    const scrollPositions = saveScrollPositions();
-
-    if (gameState.gamePhase === 'gameover') {
-      renderEndScreen(container, gameState, onRematch);
-    } else {
-      renderGameScreen(container, gameState, {
-        onDraftCard: onHumanDraft,
-        onPlaceCard: onHumanPlace,
-        getValidPlacementCells: () => getValidPlacementCells(gameState),
-        onRefreshMarket: onHumanRefreshMarket,
-        onCancel: onHumanCancel,
-      });
-    }
-
-    // Restore scroll position - use multiple attempts to ensure it sticks
-    requestAnimationFrame(() => {
-      restoreScrollPositions(scrollPositions);
-      // Set again after a short delay to ensure it persists
-      setTimeout(() => {
-        restoreScrollPositions(scrollPositions);
-      }, 10);
-    });
-  }
-
-  updateDisplay();
-
-  function showProcessingIndicator(difficulty) {
-    const processingTime = getProcessingTime(difficulty);
-    const startTime = Date.now();
-
-    return new Promise(resolve => {
-      const updateProgress = () => {
-        const indicator = app.querySelector('#processingIndicator');
-        const progressFill = app.querySelector('#progressFill');
-        const progressPercent = app.querySelector('#progressPercent');
-
-        if (indicator && progressFill && progressPercent) {
-          indicator.style.display = 'block';
-          const elapsed = Date.now() - startTime;
-          const progress = Math.min(100, (elapsed / processingTime) * 100);
-          progressFill.style.width = progress + '%';
-          progressPercent.textContent = Math.floor(progress);
-        }
-
-        const elapsed = Date.now() - startTime;
-        if (elapsed >= processingTime) {
-          const indicator = app.querySelector('#processingIndicator');
-          if (indicator) {
-            indicator.style.display = 'none';
-          }
-          resolve();
-        } else {
-          requestAnimationFrame(updateProgress);
-        }
-      };
-
-      updateProgress();
-    });
-  }
-
-  async function autoPlayNextTurn() {
-    while (!gameState.gameOver) {
-      const currentPlayer = gameState.players[gameState.currentPlayerIndex];
-
-      // Check if it's a human player's turn
-      if (currentPlayer.isHuman) {
-        break; // Wait for human input
-      }
-
-      // AI turn
-      updateDisplay();
-      await new Promise(r => setTimeout(r, 500));
-
-      const aiDifficulty = currentPlayer.aiDifficulty;
-
-      // Draft phase
-      if (gameState.gamePhase === 'draft') {
-        const processingTime = getProcessingTime(aiDifficulty);
-        let draftPromise = null;
-
-        // Only show indicator for delays >= 1 second
-        if (processingTime >= 1000) {
-          draftPromise = showProcessingIndicator(aiDifficulty);
-        } else {
-          // Short delay without indicator
-          draftPromise = new Promise(r => setTimeout(r, processingTime));
-        }
-
-        let cardIndex;
-        if (aiDifficulty === 'strategic') {
-          cardIndex = strategicDraft(gameState);
-        } else if (aiDifficulty === 'expert') {
-          cardIndex = expertDraft(gameState);
-        } else if (aiDifficulty === 'hard') {
-          cardIndex = hardDraft(gameState);
-        } else if (aiDifficulty === 'medium') {
-          cardIndex = basicDraft(gameState);
-        } else {
-          cardIndex = randomDraft(gameState);
-        }
-
-        draftCard(gameState, cardIndex);
-        updateDisplay();
-        await draftPromise;
-      }
-
-      // Place phase (instant, no processing indicator needed)
-      if (gameState.gamePhase === 'place') {
-        const validCells = getValidPlacementCells(gameState);
-        let cellIndex;
-
-        if (aiDifficulty === 'strategic') {
-          cellIndex = strategicPlace(gameState, validCells);
-        } else if (aiDifficulty === 'expert') {
-          cellIndex = expertPlace(gameState, validCells);
-        } else if (aiDifficulty === 'hard') {
-          cellIndex = hardPlace(gameState, validCells);
-        } else if (aiDifficulty === 'medium') {
-          cellIndex = basicPlace(gameState, validCells);
-        } else {
-          cellIndex = randomPlace(gameState, validCells);
-        }
-
-        placeCard(gameState, cellIndex);
-        updateDisplay();
-      }
-    }
-
-    // If game is over, show end screen
-    if (gameState.gameOver) {
-      const duration = Math.round((Date.now() - gameStartTime) / 1000);
-      const winner = getWinner(gameState);
-
-      gtag?.('event', 'game_complete', {
-        duration_seconds: duration,
-        winner_name: winner.players[0].name,
-        winner_score: winner.score,
-        player_count: gameState.players.length,
-      });
-
-      updateDisplay();
-    }
-  }
-
-  function onHumanDraft(cardIndex) {
-    if (gameState.gamePhase !== 'draft') return;
-
-    // Snapshot for undo
-    pushUndoSnapshot();
-
-    try {
-      draftCard(gameState, cardIndex);
-      gameState.marketRefreshOffered = true; // Mark refresh as offered
-      updateDisplay();
-
-      // After a brief delay, auto-advance if next phase is complete
-      setTimeout(() => {
-        if (gameState.gamePhase === 'place' && gameState.gameOver) {
-          autoPlayNextTurn();
-        }
-      }, 100);
-    } catch (e) {
-      console.error('Draft error:', e);
-      popUndoSnapshot();
-    }
-  }
-
-  function onHumanPlace(cellIndex) {
-    if (gameState.gamePhase !== 'place') return;
-
-    try {
-      placeCard(gameState, cellIndex);
-      updateDisplay();
-
-      // Auto-advance to next turn
-      setTimeout(() => {
-        autoPlayNextTurn();
-      }, 100);
-    } catch (e) {
-      console.error('Place error:', e);
-      alert('Invalid placement: ' + e.message);
-    }
-  }
-
-  function onHumanRefreshMarket() {
-    if (!gameState.canRefreshMarket) return;
-
-    try {
-      refreshMarket(gameState);
-      gameState.marketRefreshOffered = true;
-      updateDisplay();
-    } catch (e) {
-      console.error('Refresh error:', e);
-    }
-  }
-
-  function onHumanCancel() {
-    // Undo the draft action to go back to draft phase
-    if (undoStack.length > 0) {
-      gameState = restoreGameState(undoStack.pop());
-      updateDisplay();
-    }
-  }
-
-  function onRematch() {
-    renderSetupScreen(app, onGameStart);
-  }
-
-  // Start the game loop
-  autoPlayNextTurn();
-}
-
-function pushUndoSnapshot() {
-  undoStack.push(JSON.parse(JSON.stringify(gameState)));
-}
-
-function popUndoSnapshot() {
-  if (undoStack.length === 0) return;
-  gameState = restoreGameState(undoStack.pop());
-  const container = app;
-  renderGameScreen(container, gameState, {
-    onDraftCard: () => {},
-    onPlaceCard: () => {},
-    getValidPlacementCells: () => getValidPlacementCells(gameState),
-    onRefreshMarket: () => {},
+function confirmNewGame() {
+  if (state.turnsCompleted === 0) { showSetup(); return; }
+  openDialog({
+    title: 'Start a new game?',
+    body: '<p>This game will be lost.</p>',
+    className: 'dialog--small',
+    actions: [{ label: 'Keep playing', kind: 'secondary', autofocus: true }, { label: 'New game', kind: 'primary', onClick: showSetup }],
   });
 }
 
-// Global analytics function (no-op if GA not loaded)
-window.gtag = window.gtag || function() {};
+// Fetch the next few pictures before they are dealt
+function preload() {
+  for (const card of state.deck.slice(-6)) new Image().src = cardImage(state.deckType, card.id);
+}
+
+function nextTurn() {
+  preload();
+  const index = state.currentPlayerIndex;
+  const player = state.players[index];
+  if (player.isHuman || !state.players.some(p => p.isHuman)) table.setFocus(index);
+  table.draw(state, { locked: !player.isHuman });
+  if (player.isHuman) table.moveFocus();
+  else computerTurn(player);
+}
+
+async function computerTurn(player) {
+  const mine = session;
+  const [chooseCard, chooseCell] = BOTS[player.aiDifficulty] || BOTS.easy;
+  await wait(THINK);
+  if (mine !== session) return;
+  const choice = chooseCard(state);
+  const card = state.market[choice];
+  draftCard(state, choice);
+  table.pick(state, card, player);
+  await wait(POINT);
+  if (mine !== session) return;
+  const cell = chooseCell(state, getValidPlacementCells(state));
+  await finishTurn(cell, table.marketRect(card.id));
+  if (mine !== session) return;
+  await wait(SETTLE);
+  if (mine === session) goOn();
+}
+
+// Place the pending card and show it
+function finishTurn(cell, from) {
+  const player = state.currentPlayerIndex;
+  const card = state.pendingCard;
+  const before = state.players[player].grid;
+  placeCard(state, cell);
+  beforeDraft = null;
+  const awards = newAwards(before, state.players[player].grid, state.fieldNotes.tickedCardIds, state.lastPlacement);
+  return table.showPlacement(state, { player, card, from, awards, hold: state.players.length > 1 || state.gameOver });
+}
+
+function goOn() {
+  if (state.gameOver) finishGame();
+  else nextTurn();
+}
+
+// ---------- the person at the screen ----------
+
+const personMayAct = () => table && !table.locked && !state.gameOver;
+
+function take(cardId) {
+  if (!personMayAct()) return;
+  if (state.pendingCard) state = beforeDraft; // changed their mind: put the first one back
+  beforeDraft = cloneState(state);
+  draftCard(state, state.market.findIndex(card => card.id === cardId));
+  table.draw(state);
+  table.moveFocus();
+}
+
+function cancel() {
+  if (!personMayAct() || !state.pendingCard) return;
+  state = beforeDraft;
+  beforeDraft = null;
+  table.draw(state);
+  table.moveFocus();
+}
+
+async function place(cell, from) {
+  if (!personMayAct() || !state.pendingCard) return;
+  const mine = session;
+  await finishTurn(cell, from || table.marketRect(state.pendingCard.id));
+  if (mine === session) goOn();
+}
+
+async function refresh() {
+  if (!personMayAct() || !state.canRefreshMarket) return;
+  const mine = session;
+  table.locked = true;
+  refreshMarket(state);
+  await table.sweepMarket();
+  if (mine !== session) return;
+  table.draw(state);
+  table.moveFocus();
+}
+
+async function finishGame() {
+  const mine = session;
+  const winner = getWinner(state);
+  const first = winner.players[0];
+  track('event', 'game_complete', {
+    duration_seconds: Math.round((Date.now() - startedAt) / 1000),
+    winner_name: `${first.name} (${first.isHuman ? 'Human' : `AI ${DIFFICULTIES[first.aiDifficulty]}`})`,
+    winner_score: winner.score,
+    player_count: state.players.length,
+  });
+  table.draw(state, { locked: true, message: { title: 'That was the last card', detail: 'Adding up the points.' } });
+  await wait(1100);
+  if (mine !== session) return;
+  const finished = state;
+  clearScreen();
+  endScreen = renderEndScreen(app, finished, { onAgain: () => startGame(config), onSetup: showSetup });
+}
+
+showSetup();

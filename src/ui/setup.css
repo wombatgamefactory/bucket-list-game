@@ -1,0 +1,24 @@
+/* The start page. Shared parts (buttons, panel, fields) are in style.css. */
+
+.setup { max-width: 1240px; margin: 0 auto; padding: clamp(14px, 3vh, 36px) 20px 18px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 500px); gap: 20px 36px; align-items: center; min-height: 100vh; min-height: 100dvh; grid-template-rows: 1fr auto; }
+.setup__title img { width: 100%; border-radius: 14px; box-shadow: 0 0 0 2px var(--gold), 0 18px 50px rgb(0 0 0 / .6); }
+.setup__tagline { margin-top: 20px; font: 600 27px/1.25 var(--font-title); text-align: center; text-shadow: 0 2px 8px rgb(0 0 0 / .8); text-wrap: balance; }
+.setup__panel { display: grid; gap: 16px; padding: 22px; }
+.setup__decks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.deck-choice { display: flex; flex-direction: column; align-items: center; padding: 0 0 8px; border: 1px solid var(--cream-line); border-radius: var(--radius-small); background: #fff; overflow: hidden; font-size: 15px; line-height: 1.2; }
+.deck-choice img { width: 100%; margin-bottom: 7px; }
+.deck-choice:hover { border-color: var(--gold); }
+.deck-choice[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--gold); font-weight: 700; }
+.seat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.seat__name { flex: 0 0 72px; font-weight: 700; }
+.setup__ticks { display: flex; align-items: center; gap: 12px; font-size: 15px; }
+.setup__ticks input { flex: 1; min-width: 0; }
+.setup__actions { display: flex; gap: 12px; }
+.setup__actions .btn--primary { flex: 1; }
+.setup__foot { grid-column: 1 / -1; text-align: center; font-size: 14px; color: var(--on-dark-soft); }
+
+@media (max-width: 899px) {
+  .setup { grid-template-columns: minmax(0, 560px); justify-content: center; grid-template-rows: none; min-height: 0; padding: 12px; }
+  .setup__tagline { margin-top: 12px; font-size: 21px; }
+  .setup__panel { padding: 16px; }
+}

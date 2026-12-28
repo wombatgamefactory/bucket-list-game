@@ -1,804 +1,481 @@
-// Bucket List: Board Rendering
-// All DOM manipulation (only file that touches DOM)
+// The game table: title bar, market, prompt, the big grid and the players' panels.
+// It draws the state it is given and reports what the player does; it never changes the state.
 
-import { renderMarketCard, renderGridCard } from './cardRenderer.js';
-import { getPlayerScore, getWinner } from '../engine/game.js';
-import { getHighlightedCells } from '../engine/scoring.js';
+import { getPlayerScore, getRefreshMatches, getValidPlacementCells } from '../engine/game.js';
+import { gridBounds } from '../engine/grid.js';
+import { getSymbol, WILD } from '../engine/scoring.js';
+import { SYMBOL_ICONS, deckBack } from './symbols.js';
+import { FULL_FACE_MIN, cardDetails, cardLabel, createCard, symbolName } from './cardRenderer.js';
+import { GridView } from './grid-view.js';
+import { CardZoom } from './card-zoom.js';
+import { flyCard } from './flight.js';
+import { openDialog } from './dialog.js';
+import { deckInfo, DIFFICULTIES } from './decks.js';
+import { ICONS, pointIcon } from './icons.js';
+import { animate, h, wait } from './dom.js';
 
-// Helper function to get deck title based on deck type
-function getDeckTitle(deckType) {
-  const titles = {
-    'australian': '🐦 Bucket List: Australian Birds',
-    'british': '🐦 Bucket List: British Birds',
-    'london': '🏛️ Bucket List: London Travel'
-  };
-  return titles[deckType] || '🐦 Bucket List';
+const ROUNDS = 20;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const rectOf = el => el.getBoundingClientRect();
+
+// Keyboard players get the focus moved for them; mouse and touch players don't
+let byKeyboard = false;
+window.addEventListener('keydown', () => { byKeyboard = true; }, true);
+window.addEventListener('pointerdown', () => { byKeyboard = false; }, true);
+
+// Points split into habitat, diet and Field Notes, then the total
+export function scoreStrip(score, deckType, showNotes) {
+  const info = deckInfo(deckType);
+  const parts = [['habitat', info.habitat, score.habitatScore], ['diet', info.diet, score.dietScore]];
+  if (showNotes) parts.push(['notes', 'Field Notes', score.fieldNotesScore]);
+  return h('dl', { class: 'score' },
+    parts.map(([type, label, value]) => h('div', { class: `score__part score__part--${type}`, title: `${label}: ${plural(value, 'point')}` },
+      h('dt', {}, h('span', { class: 'score__icon', html: pointIcon(type, deckType) }), h('span', { class: 'score__label' }, label)),
+      h('dd', { 'data-part': type }, String(value)))),
+    h('div', { class: 'score__part score__part--total' },
+      h('dt', {}, h('span', { class: 'score__label' }, 'Total')),
+      h('dd', { 'data-part': 'total' }, String(score.total))));
 }
 
-// Render the setup screen
-export function renderSetupScreen(container, onStart) {
-  const DIFFICULTY_LABELS = {
-    'easy': 'Easy',
-    'medium': 'Medium',
-    'hard': 'Hard',
-    'expert': 'Expert',
-    'strategic': 'Strategic',
-  };
-
-  const DECKS = [
-    {
-      id: 'australian',
-      name: 'Australian Birds',
-      image: 'images/bucket_list_card_back_australian_birds.png',
-      alt: 'Bucket List: Australian Birds — lorikeets, a galah, a cockatoo and a kookaburra among flowering eucalyptus',
-      tagline: 'From rainforest to reef — collect them all.',
-    },
-    {
-      id: 'british',
-      name: 'British Birds',
-      image: 'images/bucket_list_card_back_british_birds.png',
-      alt: 'Bucket List: British Birds — a robin, puffin, kingfisher and pheasant in a bluebell woodland',
-      tagline: 'From hedgerow to headland — collect them all.',
-    },
-    {
-      id: 'london',
-      name: 'London Travel',
-      image: 'images/bucket_list_card_back_london_travel.png',
-      alt: 'Bucket List: London — Tower Bridge, Big Ben, a Beefeater and a red double-decker bus',
-      tagline: 'From Tower to Tube — tick them all off.',
-    },
-  ];
-
-  container.innerHTML = `
-    <div class="bl-screen bl-setup-screen">
-      <div class="bl-landing">
-
-        <div class="bl-landing__main">
-          <header class="bl-hero">
-            <img class="bl-hero__art" id="heroArt"
-                 src="${DECKS[0].image}" alt="${DECKS[0].alt}">
-            <p class="bl-hero__tagline" id="heroTagline">${DECKS[0].tagline}</p>
-          </header>
-
-          <section class="bl-about">
-            <h2 class="bl-landing__heading">About the Game</h2>
-            <p>Every collector keeps a list. Here you build yours a card at a time &mdash; draft
-               one from the market, find it a home in your grid, and watch a scattered collection
-               turn into something with shape.</p>
-            <p>Every card carries two symbols, and both of them score. Line four up and you have
-               a run &mdash; but you only ever place twenty cards into thirty spaces, so the gaps
-               you leave matter as much as the cards you take.</p>
-
-            <ul class="bl-facts">
-              <li><strong>1&ndash;5</strong><span>Players</span></li>
-              <li><strong>20&ndash;30</strong><span>Minutes</span></li>
-              <li><strong>1.7</strong><span>Weight</span></li>
-              <li><strong>8+</strong><span>Age</span></li>
-            </ul>
-          </section>
-
-          <section class="bl-play">
-            <h2 class="bl-play__title">Take the Field</h2>
-
-            <div class="bl-setup__section">
-              <span class="bl-setup__label">Choose Your Deck</span>
-              <div class="bl-deck-grid" id="deckGrid"></div>
-            </div>
-
-            <div class="bl-setup__section">
-              <label class="bl-setup__label" for="playerCount">Number of Players</label>
-              <select id="playerCount" class="bl-setup__select">
-                <option value="1">1 Player (Solo)</option>
-                <option value="2" selected>2 Players</option>
-                <option value="3">3 Players</option>
-                <option value="4">4 Players</option>
-                <option value="5">5 Players</option>
-              </select>
-            </div>
-
-            <div id="playerSetup" class="bl-setup__section"></div>
-
-            <div class="bl-setup__section">
-              <span class="bl-setup__label">Field Notes</span>
-              <label class="bl-setup__check" for="fieldNotesToggle">
-                <input type="checkbox" id="fieldNotesToggle" checked>
-                <span>Play with the ones I&rsquo;ve already spotted</span>
-              </label>
-              <div id="fieldNotesCountGroup">
-                <label class="bl-setup__sublabel" for="fieldNotesCount">How many have you seen?</label>
-                <input type="range" id="fieldNotesCount" min="0" max="100" value="25">
-                <span class="bl-slider-value" id="countDisplay">25 cards ticked</span>
-                <p class="bl-form-hint">We&rsquo;ll tick that many cards at random for you.</p>
-              </div>
-            </div>
-
-            <div class="bl-play__actions">
-              <button class="btn btn-secondary" id="rulesButton">📖 Rules</button>
-              <button class="bl-btn bl-btn-primary" id="startButton">Start Game</button>
-            </div>
-            <p class="bl-play__hint">Set every player to AI to watch a demo game.</p>
-          </section>
-
-        </div>
-
-        <footer class="bl-landing__footer">
-          <p>A game by Dean Morris &middot;
-             <a href="https://www.wombatgamefactory.com" target="_blank" rel="noopener">Wombat Game Factory</a></p>
-          <p>© 2026 Dean Morris. All rights reserved.</p>
-          <p class="bl-landing__fineprint">Prototype art &mdash; a tabletop game in development.</p>
-        </footer>
-      </div>
-    </div>
-  `;
-
-  // Setup deck grid
-  const deckGrid = container.querySelector('#deckGrid');
-  let selectedDeck = 'australian';
-
-  DECKS.forEach((deck, index) => {
-    const deckCard = document.createElement('button');
-    deckCard.type = 'button';
-    deckCard.className = `bl-deck-card ${index === 0 ? 'active' : ''}`;
-    deckCard.dataset.deck = deck.id;
-    deckCard.setAttribute('aria-pressed', index === 0 ? 'true' : 'false');
-    deckCard.innerHTML = `
-      <img src="${deck.image}" alt="${deck.name}" class="bl-deck-card__image">
-      <span class="bl-deck-card__name">${deck.name}</span>
-    `;
-
-    deckCard.addEventListener('click', () => {
-      deckGrid.querySelectorAll('.bl-deck-card').forEach(card => {
-        card.classList.remove('active');
-        card.setAttribute('aria-pressed', 'false');
-      });
-      deckCard.classList.add('active');
-      deckCard.setAttribute('aria-pressed', 'true');
-      selectedDeck = deck.id;
-      updateDeckIndicator();
-    });
-
-    deckGrid.appendChild(deckCard);
-  });
-
-  // The hero art is the chosen deck's card back, so picking a deck re-skins the
-  // page rather than just ticking a radio button — which is also why there is no
-  // separate "selected deck" caption.
-  function updateDeckIndicator() {
-    const deck = DECKS.find(d => d.id === selectedDeck) || DECKS[0];
-
-    const heroArt = container.querySelector('#heroArt');
-    if (heroArt && !heroArt.src.endsWith(deck.image)) {
-      heroArt.src = deck.image;
-      heroArt.alt = deck.alt;
-    }
-
-    const heroTagline = container.querySelector('#heroTagline');
-    if (heroTagline) heroTagline.textContent = deck.tagline;
-  }
-
-  // Initialize deck indicator
-  updateDeckIndicator();
-
-  // Setup player count and configuration
-  const playerCount = container.querySelector('#playerCount');
-  const playerSetup = container.querySelector('#playerSetup');
-  const startButton = container.querySelector('#startButton');
-  const fieldNotesToggle = container.querySelector('#fieldNotesToggle');
-  const fieldNotesCountGroup = container.querySelector('#fieldNotesCountGroup');
-  const fieldNotesCount = container.querySelector('#fieldNotesCount');
-  const countDisplay = container.querySelector('#countDisplay');
-
-  function updatePlayerSetup() {
-    const count = parseInt(playerCount.value);
-    let html = '';
-    for (let i = 0; i < count; i++) {
-      const isPlayer1 = i === 0;
-      html += `
-        <div class="bl-setup__player-row">
-          <span class="bl-setup__player-label">Player ${i + 1}</span>
-          <div class="bl-setup__toggle-group">
-            <button class="bl-setup__toggle-btn ${isPlayer1 ? 'active' : ''}" data-player="${i}" data-type="human">Human</button>
-            <button class="bl-setup__toggle-btn ${isPlayer1 ? '' : 'active'}" data-player="${i}" data-type="ai">AI</button>
-          </div>
-          <div id="player${i}DifficultyWrap" class="bl-setup__difficulty-group" style="${isPlayer1 ? 'display: none;' : ''}">
-            <button class="bl-setup__difficulty-btn" data-player="${i}" data-difficulty="easy">Easy</button>
-            <button class="bl-setup__difficulty-btn ${isPlayer1 ? '' : 'active'}" data-player="${i}" data-difficulty="medium">Medium</button>
-            <button class="bl-setup__difficulty-btn" data-player="${i}" data-difficulty="hard">Hard</button>
-            <button class="bl-setup__difficulty-btn" data-player="${i}" data-difficulty="expert">Expert</button>
-            <button class="bl-setup__difficulty-btn" data-player="${i}" data-difficulty="strategic">Strategic</button>
-          </div>
-        </div>
-      `;
-    }
-    playerSetup.innerHTML = html;
-
-    // Setup toggle buttons for Human/AI
-    for (let i = 0; i < count; i++) {
-      const toggleBtns = playerSetup.querySelectorAll(`[data-player="${i}"][data-type]`);
-      const difficultyWrap = document.getElementById(`player${i}DifficultyWrap`);
-
-      toggleBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-          toggleBtns.forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
-          if (difficultyWrap) {
-            difficultyWrap.style.display = btn.dataset.type === 'ai' ? '' : 'none';
-          }
-        });
-      });
-    }
-
-    // Setup difficulty buttons
-    for (let i = 0; i < count; i++) {
-      const diffBtns = playerSetup.querySelectorAll(`[data-player="${i}"][data-difficulty]`);
-      diffBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-          diffBtns.forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
-        });
-      });
-    }
-  }
-
-  playerCount.addEventListener('change', updatePlayerSetup);
-  updatePlayerSetup();
-
-  fieldNotesToggle.addEventListener('change', () => {
-    fieldNotesCountGroup.style.display = fieldNotesToggle.checked ? 'block' : 'none';
-  });
-
-  fieldNotesCount.addEventListener('input', () => {
-    countDisplay.textContent = `${fieldNotesCount.value} cards ticked`;
-  });
-
-  const rulesButton = container.querySelector('#rulesButton');
-  rulesButton.addEventListener('click', () => {
-    showRulesModal(container);
-  });
-
-  startButton.addEventListener('click', () => {
-    const count = parseInt(playerCount.value);
-    const playerConfigs = [];
-
-    for (let i = 0; i < count; i++) {
-      const toggleBtns = playerSetup.querySelectorAll(`[data-player="${i}"][data-type]`);
-      const diffBtns = playerSetup.querySelectorAll(`[data-player="${i}"][data-difficulty]`);
-
-      const activeType = Array.from(toggleBtns).find(b => b.classList.contains('active'));
-      const activeDiff = Array.from(diffBtns).find(b => b.classList.contains('active'));
-
-      const type = activeType?.dataset.type || 'human';
-      const difficulty = activeDiff?.dataset.difficulty || 'medium';
-      const isHuman = type === 'human';
-      const typeSuffix = isHuman ? 'Human' : `AI ${DIFFICULTY_LABELS[difficulty]}`;
-
-      playerConfigs.push({
-        name: `Player ${i + 1} (${typeSuffix})`,
-        isHuman,
-        aiDifficulty: isHuman ? null : difficulty,
-      });
-    }
-
-    const enableFieldNotes = fieldNotesToggle.checked;
-    const fieldNotesCountValue = parseInt(fieldNotesCount.value);
-
-    onStart({
-      playerConfigs,
-      fieldNotesCount: enableFieldNotes ? fieldNotesCountValue : 0,
-      deck: selectedDeck,
-    });
-  });
+export function playerTag(state, player) {
+  if (!player.isHuman) return `Computer, ${DIFFICULTIES[player.aiDifficulty] || 'Easy'}`;
+  return state.players.filter(p => p.isHuman).length === 1 ? 'You' : 'Human';
 }
 
-// Render the main game screen
-export function renderGameScreen(container, gameState, handlers) {
-  const currentPlayer = gameState.players[gameState.currentPlayerIndex];
-  const playerCount = gameState.players.length;
+export class TableView {
+  // handlers: onTake(cardId), onCancel(), onPlace(cell, fromRect), onRefresh(), onRules(), onNewGame()
+  constructor(root, state, handlers) {
+    this.handlers = handlers;
+    this.state = state;
+    this.deckType = state.deckType;
+    this.info = deckInfo(state.deckType);
+    this.showNotes = state.fieldNotes.enabled;
+    this.focus = 0;       // whose grid is the big one
+    this.locked = true;   // true while nobody at the screen may act
+    this.lastCards = state.players.map(() => null);
+    this.marketIds = [null, null, null, null, null];
+    this.known = new Map(); // every card seen so far, by id
 
-  container.innerHTML = `
-    <div class="bl-screen bl-game-screen">
-      <div class="bl-header">
-        <h2>${getDeckTitle(gameState.deckType)}</h2>
-        <div class="bl-game-info">
-          <span>Phase: ${gameState.gamePhase === 'draft' ? '📋 Draft' : '📍 Place'}</span>
-          <span>Turn: ${gameState.turnsCompleted} / 20</span>
-        </div>
-      </div>
-
-      <div class="bl-game-layout">
-        <!-- Top row: 3 cells -->
-        <!-- Top-left: Player 1 -->
-        <div class="bl-player-cell bl-player-1" id="playerCell0"></div>
-
-        <!-- Top-middle: Market -->
-        <div class="bl-market-cell">
-          <div class="bl-market">
-            <div class="bl-market-header">
-              <div class="bl-market-title">Market</div>
-              <button class="btn btn-secondary btn-small" id="gameRulesButton">📖 Rules</button>
-            </div>
-            ${gameState.gamePhase === 'place' && gameState.pendingCard ? `
-              <div class="bl-selected-card-section">
-                <div class="bl-selected-card-label">Selected Card:</div>
-                <div class="bl-selected-card-display" id="selectedCardDisplay"></div>
-                <p class="bl-selected-card-hint">Click a valid green cell to place it</p>
-                ${currentPlayer.isHuman ? `
-                  <button class="btn btn-secondary" id="cancelButton">Cancel</button>
-                ` : ''}
-              </div>
-            ` : `
-              <div class="bl-market-cards" id="marketContainer"></div>
-            `}
-            <div class="bl-processing-indicator" id="processingIndicator" style="display: none;">
-              <div class="bl-processing-label">🤖 Processing</div>
-              <div class="bl-progress-bar">
-                <div class="bl-progress-fill" id="progressFill"></div>
-              </div>
-              <div class="bl-progress-text"><span id="progressPercent">0</span>%</div>
-            </div>
-            <div class="bl-deck-info">
-              Deck: ${gameState.deck.length}<br>
-              Market: ${gameState.market.length}
-            </div>
-            ${gameState.gamePhase === 'draft' && gameState.canRefreshMarket && !gameState.marketRefreshOffered ? `
-              <button class="btn btn-secondary btn-small" id="refreshButton">Refresh Market</button>
-            ` : ''}
-          </div>
-        </div>
-
-        <!-- Top-right: Player 5 (if exists) or hidden -->
-        <div class="bl-player-cell bl-player-5" id="playerCell4" style="${playerCount < 5 ? 'display: none;' : ''}"></div>
-
-        <!-- Bottom row: 3 cells for players 2, 3, 4 -->
-        <div class="bl-player-cell bl-player-2" id="playerCell1" style="${playerCount < 2 ? 'display: none;' : ''}"></div>
-        <div class="bl-player-cell bl-player-3" id="playerCell2" style="${playerCount < 3 ? 'display: none;' : ''}"></div>
-        <div class="bl-player-cell bl-player-4" id="playerCell3" style="${playerCount < 4 ? 'display: none;' : ''}"></div>
-      </div>
-    </div>
-  `;
-
-  // Render selected card (if in place phase)
-  if (gameState.gamePhase === 'place' && gameState.pendingCard) {
-    const selectedCardDisplay = container.querySelector('#selectedCardDisplay');
-    if (selectedCardDisplay) {
-      const isTicked = gameState.fieldNotes.tickedCardIds.has(gameState.pendingCard.id);
-      const cardHtml = renderMarketCard(gameState.pendingCard, -1, isTicked, gameState.deckType);
-      selectedCardDisplay.innerHTML = cardHtml;
-      selectedCardDisplay.classList.add('bl-selected-card');
-    }
+    root.replaceChildren(this.build());
+    this.zoom = new CardZoom(this.el, {
+      find: id => {
+        const card = this.known.get(id);
+        return card && { card, deckType: this.deckType, ticked: this.ticked.has(id), showTicks: this.showNotes };
+      },
+      avoid: () => [rectOf(this.promptActions), ...(this.state.pendingCard && !this.locked ? [this.gridArea()] : [])],
+    });
+    this.onKey = event => {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]') && this.state.pendingCard && !this.locked) handlers.onCancel();
+    };
+    window.addEventListener('keydown', this.onKey);
+    this.sideObserver = new ResizeObserver(() => this.fitGuide());
+    this.sideObserver.observe(this.side);
   }
 
-  // Render market cards
-  const marketContainer = container.querySelector('#marketContainer');
-  const isHumanTurn = gameState.gamePhase === 'draft' && currentPlayer && currentPlayer.isHuman;
+  destroy() {
+    this.zoom.destroy();
+    this.sideObserver.disconnect();
+    window.removeEventListener('keydown', this.onKey);
+    this.bigDialog?.close();
+    for (const view of [this.big, ...this.panels.map(p => p.view)]) view.destroy();
+    this.el.remove();
+  }
 
-  if (marketContainer) {
-    gameState.market.forEach((card, index) => {
-    const isTicked = gameState.fieldNotes.tickedCardIds.has(card.id);
-    const cardHtml = renderMarketCard(card, index, isTicked, gameState.deckType);
-    const cardElement = document.createElement('div');
-    cardElement.innerHTML = cardHtml;
-    const cardEl = cardElement.firstElementChild;
+  get ticked() { return this.state.fieldNotes.tickedCardIds; }
 
-    // Only allow interaction if it's a human player's turn during draft
-    if (isHumanTurn) {
-      cardEl.style.cursor = 'pointer';
+  // ---------- building ----------
 
-      // Click to draft
-      cardEl.addEventListener('click', () => handlers.onDraftCard(index));
+  build() {
+    const { state, handlers, deckType } = this;
+    const others = state.players.length - 1;
 
-      // Drag and drop support
-      cardEl.draggable = true;
-      cardEl.addEventListener('dragstart', (e) => {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('cardIndex', index);
-        cardEl.style.opacity = '0.6';
-      });
-      cardEl.addEventListener('dragend', () => {
-        cardEl.style.opacity = '1';
-      });
+    this.roundEl = h('div', { class: 'bar__round' });
+    this.deckEl = h('div', { class: 'bar__deck' });
+    const bar = h('header', { class: 'bar' },
+      h('div', { class: 'bar__brand' },
+        h('span', { class: 'bar__badge', style: `background-image:url(${deckBack(deckType)})` }),
+        h('h1', { class: 'bar__title' }, 'Bucket List', h('span', {}, this.info.title))),
+      h('div', { class: 'bar__status' }, this.roundEl, this.deckEl),
+      h('div', { class: 'bar__actions' },
+        h('button', { class: 'btn btn--quiet', type: 'button', 'aria-label': 'Rules', html: `${ICONS.rules}<span>Rules</span>`, onclick: handlers.onRules }),
+        h('button', { class: 'btn btn--quiet', type: 'button', 'aria-label': 'New game', html: `${ICONS.restart}<span>New game</span>`, onclick: handlers.onNewGame })));
+
+    this.marketSlots = this.marketIds.map(() => h('div', { class: 'market__slot' }));
+    this.pile = h('div', { class: 'market__pile', 'aria-hidden': 'true' },
+      h('img', { src: deckBack(deckType), alt: '', draggable: 'false' }), h('span', { class: 'market__count' }));
+    this.market = h('section', { class: 'market', 'aria-label': 'Market' }, this.marketSlots, this.pile);
+    this.market.addEventListener('pointerdown', event => this.startDrag(event));
+
+    this.promptText = h('div', { class: 'prompt__text', role: 'status' });
+    this.promptCard = h('div', { class: 'prompt__card', 'aria-hidden': 'true' });
+    this.promptActions = h('div', { class: 'prompt__actions' });
+    this.prompt = h('section', { class: 'prompt', 'aria-label': 'What to do now' }, this.promptCard, this.promptText, this.promptActions);
+
+    const showCard = card => this.openCard(card);
+    this.big = new GridView({ deckType, onCard: showCard, onSlot: cell => handlers.onPlace(cell) });
+    this.gridEl = h('section', { class: 'table__grid' }, this.big.el);
+
+    this.panels = state.players.map((player, index) => {
+      const view = new GridView({ deckType, mode: 'mini' });
+      const score = h('div', { class: 'player__score' });
+      const board = h('button', {
+        class: 'player__board', type: 'button', 'aria-label': `Open ${player.name}’s grid`, onclick: () => this.openGrid(index),
+      }, view.el, h('span', { class: 'player__expand', html: ICONS.expand }));
+      const el = h('section', { class: 'player panel', 'aria-label': player.name },
+        h('div', { class: 'player__info' },
+          h('div', { class: 'player__head' },
+            h('h2', { class: 'player__name' }, player.name),
+            h('span', { class: 'player__tag', html: `${player.isHuman ? ICONS.person : ICONS.computer}<span>${playerTag(state, player)}</span>` })),
+          score),
+        board);
+      return { el, view, score, board };
+    });
+    this.guide = this.buildGuide();
+    this.side = h('aside', { class: 'table__side', 'data-others': others, 'aria-label': 'Players' }, this.panels.map(p => p.el), this.guide);
+
+    this.el = h('div', { class: `table table--${deckType}` }, bar,
+      h('main', { class: 'table__main' }, this.market, this.prompt, this.gridEl), this.side);
+    return this.el;
+  }
+
+  // The symbols and their names, when the side column has room to spare
+  buildGuide() {
+    const column = type => h('div', { class: 'guide__column' },
+      h('h3', {}, this.info[type]),
+      h('ul', {}, Object.entries(SYMBOL_ICONS[this.deckType][type]).map(([name, src]) => h('li', {},
+        h('img', { src, alt: '' }), name === WILD ? 'Wild: any' : name))));
+    return h('section', { class: 'guide', 'aria-label': 'The symbols' }, column('habitat'), column('diet'));
+  }
+
+  fitGuide() {
+    const stacked = getComputedStyle(this.el).display !== 'grid';
+    this.guide.hidden = false;
+    this.guide.hidden = stacked || this.state.players.length > 2 || this.side.scrollHeight > this.side.clientHeight + 1;
+  }
+
+  // ---------- drawing ----------
+
+  // Whose grid is big: the person whose turn it is. While computers play it stays with the
+  // last person, and with nobody at the screen it follows the turn.
+  setFocus(index) {
+    this.focus = index;
+  }
+
+  draw(state, { locked = false, active = state.currentPlayerIndex, message = null } = {}) {
+    this.state = state;
+    this.locked = locked;
+    this.active = active;
+    for (const card of [...state.market, state.pendingCard, ...state.players.flatMap(p => p.grid)]) if (card) this.known.set(card.id, card);
+    this.zoom.hide();
+    this.drawBar();
+    this.drawMarket();
+    this.drawPrompt(message);
+    this.drawGrids();
+    this.drawScores();
+    this.fitGuide();
+  }
+
+  drawBar() {
+    const { state } = this;
+    const round = Math.min(ROUNDS, Math.floor(state.turnsCompleted / state.players.length) + 1);
+    this.roundEl.innerHTML = `<b>${round === ROUNDS ? 'Last round' : `Round ${round} of ${ROUNDS}`}</b>
+      <span class="bar__track" aria-hidden="true"><i style="width:${(round / ROUNDS) * 100}%"></i></span>`;
+    const left = state.deck.length;
+    this.deckEl.innerHTML = `${ICONS.cards}<span>${left ? `${left}<span class="bar__long"> ${left === 1 ? 'card' : 'cards'} left</span>` : `<span class="bar__long">Deck </span>empty`}</span>`;
+    this.pile.classList.toggle('is-empty', left === 0);
+    this.pile.dataset.depth = left > 12 ? 3 : left > 4 ? 2 : 1;
+    this.pile.querySelector('.market__count').textContent = left || '';
+  }
+
+  drawMarket() {
+    const { state, marketIds } = this;
+    const pendingId = state.pendingCard?.id ?? null;
+    const present = [...state.market.map(card => card.id), pendingId].filter(id => id !== null);
+    const isNew = present.filter(id => !marketIds.includes(id));
+    let deal = 0;
+    this.marketIds = marketIds.map(id => (present.includes(id) ? id : isNew.shift() ?? null));
+    this.marketIds.forEach((id, index) => {
+      const slot = this.marketSlots[index];
+      if (id !== marketIds[index] || (id && !slot.firstChild)) {
+        slot.replaceChildren();
+        if (id !== null) {
+          const card = this.known.get(id);
+          const button = h('button', { class: 'market__card', type: 'button', 'data-zoom': id, 'data-id': id },
+            createCard(card, { deckType: this.deckType, ticked: this.ticked.has(id), showBox: this.showNotes }));
+          button.addEventListener('click', () => this.clickMarket(id));
+          slot.append(button);
+          // Dealt from the pile at the right-hand end
+          const shift = (this.marketSlots.length - index) * 40;
+          animate(button, [{ opacity: 0, transform: `translateX(${shift}px)` }, { opacity: 1, transform: 'none' }], { duration: 300, delay: deal++ * 50 })
+            .then(() => button.getAnimations().forEach(a => a.cancel()));
+        }
+      }
+      const button = slot.firstChild;
+      if (!button) return;
+      const card = this.known.get(id);
+      const chosen = id === pendingId;
+      button.classList.toggle('is-chosen', chosen);
+      button.classList.toggle('is-aside', pendingId !== null && !chosen);
+      button.setAttribute('aria-pressed', String(chosen));
+      button.setAttribute('aria-disabled', String(this.locked));
+      button.setAttribute('aria-label', `${chosen ? 'Put back' : 'Take'} ${cardLabel(card, this.deckType, this.ticked.has(id))}`);
+      setTileFace(button, this.market.clientWidth);
+    });
+    this.market.classList.toggle('is-open', !this.locked && !pendingId);
+    this.market.classList.toggle('is-locked', this.locked);
+  }
+
+  drawPrompt(message) {
+    const { state, locked } = this;
+    const player = state.players[this.active];
+    const soleHuman = state.players.filter(p => p.isHuman).length === 1;
+    const card = state.pendingCard;
+    let title;
+    let detail = '';
+    const actions = [];
+
+    if (message) {
+      ({ title, detail = '' } = message);
+    } else if (locked) {
+      title = `${player.name} is choosing`;
+    } else if (card) {
+      const first = gridBounds(player.grid).count === 0;
+      title = first ? `Place your first card` : `Choose a space<span class="prompt__named"> for ${card.name}</span>`;
+      detail = ['habitat', 'diet'].map(type => `<span class="prompt__symbol"><img src="${SYMBOL_ICONS[this.deckType][type][getSymbol(card, type)]}" alt="">${symbolName(getSymbol(card, type), type, this.deckType)}</span>`).join('');
+      actions.push(h('button', { class: 'btn btn--secondary', type: 'button', onclick: () => this.handlers.onCancel() }, 'Cancel'));
     } else {
-      cardEl.style.cursor = 'not-allowed';
-      cardEl.style.opacity = '0.6';
+      title = soleHuman ? 'Your turn' : `${player.name}’s turn`;
+      detail = `Take one of the ${plural(state.market.length, this.info.noun, this.info.nouns).replace(/^1 .*/, `${this.info.nouns}`)}.`;
+      if (state.market.length === 1) detail = `Take the last ${this.info.noun}.`;
+      if (state.canRefreshMarket) {
+        const matches = getRefreshMatches(state.market);
+        const why = matches.map(({ type, symbol, count }) =>
+          `<span class="prompt__symbol">${count} share <img src="${SYMBOL_ICONS[this.deckType][type][symbol]}" alt="">${symbol}</span>`).join('');
+        actions.push(h('span', { class: 'prompt__why', html: why }));
+        actions.push(h('button', { class: 'btn btn--secondary', type: 'button', html: `${ICONS.deal}<span>Deal 5 new cards</span>`, onclick: () => this.handlers.onRefresh() }));
+      }
     }
+    const html = `<strong>${title}</strong>${detail ? `<span class="prompt__detail">${detail}</span>` : ''}`;
+    if (this.promptHtml !== html) this.promptText.innerHTML = html;
+    this.promptHtml = html;
+    this.promptActions.replaceChildren(...actions);
+    this.promptCard.replaceChildren(...(card ? [createCard(card, { deckType: this.deckType, ticked: this.ticked.has(card.id), showBox: this.showNotes })] : []));
+    this.prompt.classList.toggle('is-waiting', locked);
+    this.prompt.classList.toggle('is-placing', Boolean(card) && !locked);
+  }
 
-    marketContainer.appendChild(cardEl);
+  drawGrids({ hide = null } = {}) {
+    const { state, locked } = this;
+    const choosing = !locked && Boolean(state.pendingCard);
+    state.players.forEach((player, index) => {
+      const shared = {
+        grid: player.grid, ticked: this.ticked, showBox: this.showNotes, hideCard: hide, lastCard: this.lastCards[index],
+      };
+      const panel = this.panels[index];
+      const isFocus = index === this.focus;
+      panel.el.classList.toggle('is-focus', isFocus);
+      panel.el.classList.toggle('is-active', index === this.active && !state.gameOver);
+      panel.board.hidden = isFocus;
+      if (isFocus) {
+        this.big.update({ ...shared, slots: getValidPlacementCells(state, index), choosing, pending: state.pendingCard });
+        if (this.shownFocus !== index) {
+          this.shownFocus = index;
+          animate(this.gridEl, [{ opacity: 0 }, { opacity: 1 }], { duration: 250 });
+        }
+      }
+      panel.view.update(shared);
+      if (this.bigDialog?.index === index) this.bigDialog.view.update(shared);
     });
   }
 
-  // Render each player's board
-  gameState.players.forEach((player, playerIdx) => {
-    const playerCell = container.querySelector(`#playerCell${playerIdx}`);
-    if (!playerCell) return;
-
-    const scoreLiveData = getPlayerScore(gameState, playerIdx);
-    const isActive = gameState.currentPlayerIndex === playerIdx;
-
-    // Add active highlight
-    if (isActive) {
-      playerCell.classList.add('active-player');
-    }
-
-    // Create player board HTML
-    const playerBoardHtml = `
-      <div class="bl-player-board">
-        <div class="bl-player-header">
-          <h3 class="bl-player-name">${player.name}</h3>
-          <div class="bl-player-score">${scoreLiveData.total}</div>
-        </div>
-        <div class="bl-grid" data-player="${playerIdx}"></div>
-        ${isActive && gameState.gamePhase === 'place' ? `
-          <div class="bl-placement-hint">Click a cell to place</div>
-        ` : ''}
-        ${isActive && !player.isHuman ? `
-          <div class="bl-ai-thinking">🤖 AI is thinking...</div>
-        ` : ''}
-      </div>
-    `;
-
-    playerCell.innerHTML = playerBoardHtml;
-
-    // Render grid for this player
-    const gridContainer = playerCell.querySelector('.bl-grid');
-    const highlighted = getHighlightedCells(player.grid);
-
-    for (let i = 0; i < 30; i++) {
-      const cell = document.createElement('div');
-      const card = player.grid[i];
-
-      if (card) {
-        const isTicked = gameState.fieldNotes.tickedCardIds.has(card.id);
-        const cardHtml = renderGridCard(card, isTicked, gameState.deckType);
-        cell.innerHTML = cardHtml;
-        cell.classList.add('bl-grid-cell', 'has-card');
-
-        const highlightedEntry = highlighted.find(h => h.cellIndex === i);
-        if (highlightedEntry) {
-          if (highlightedEntry.types.includes('habitat') && highlightedEntry.types.includes('diet')) {
-            cell.classList.add('highlighted-both');
-          } else if (highlightedEntry.types.includes('diet')) {
-            cell.classList.add('highlighted-diet');
-          } else if (highlightedEntry.types.includes('habitat')) {
-            cell.classList.add('highlighted-habitat');
-          }
-        }
-      } else {
-        cell.classList.add('bl-grid-cell');
-
-        // Allow placement on current player's board
-        if (isActive) {
-          // Get valid placement cells for highlighting
-          const validCells = handlers.getValidPlacementCells();
-          const isValid = validCells.includes(i);
-
-          // During place phase: enable click placement
-          if (gameState.gamePhase === 'place') {
-            if (isValid) {
-              cell.classList.add('valid-placement');
-              cell.addEventListener('click', () => handlers.onPlaceCard(i));
-            }
-          }
-
-          // During draft phase: enable drag and drop
-          if (gameState.gamePhase === 'draft') {
-            // Highlight valid cells for placement
-            if (isValid) {
-              cell.classList.add('valid-placement');
-            }
-
-            cell.classList.add('droppable');
-
-            cell.addEventListener('dragover', (e) => {
-              e.preventDefault();
-              const validCells = handlers.getValidPlacementCells();
-              if (validCells.includes(i)) {
-                e.dataTransfer.dropEffect = 'move';
-                cell.classList.remove('drag-over-invalid');
-                cell.classList.add('drag-over');
-              } else {
-                e.dataTransfer.dropEffect = 'not-allowed';
-                cell.classList.remove('drag-over');
-                cell.classList.add('drag-over-invalid');
-              }
-            });
-
-            cell.addEventListener('dragleave', () => {
-              cell.classList.remove('drag-over');
-              cell.classList.remove('drag-over-invalid');
-            });
-
-            cell.addEventListener('drop', (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              cell.classList.remove('drag-over');
-              cell.classList.remove('drag-over-invalid');
-
-              // Clear all drag-over highlighting from all cells
-              document.querySelectorAll('.bl-grid-cell').forEach(c => {
-                c.classList.remove('drag-over');
-                c.classList.remove('drag-over-invalid');
-              });
-
-              const cardIndex = parseInt(e.dataTransfer.getData('cardIndex'));
-
-              console.log('Drop detected - cardIndex:', cardIndex, 'cellIndex:', i);
-
-              // Validate placement BEFORE drafting
-              const validCells = handlers.getValidPlacementCells();
-              if (!validCells.includes(i)) {
-                console.error('Invalid placement cell:', i);
-                showMessageModal('Invalid Placement', 'Card must be placed adjacent to an existing card.');
-                return;
-              }
-
-              // Draft and place in one action (only if valid)
-              try {
-                handlers.onDraftCard(cardIndex);
-                // Immediately place after draft
-                handlers.onPlaceCard(i);
-              } catch (err) {
-                console.error('Drag and drop placement error:', err);
-                showMessageModal('Placement Error', err.message);
-              }
-            });
-          }
+  drawScores() {
+    this.state.players.forEach((_, index) => {
+      const score = getPlayerScore(this.state, index);
+      const strip = scoreStrip(score, this.deckType, this.showNotes);
+      const { score: box } = this.panels[index];
+      const old = Object.fromEntries([...box.querySelectorAll('dd')].map(dd => [dd.dataset.part, dd.textContent]));
+      box.replaceChildren(strip);
+      for (const dd of strip.querySelectorAll('dd')) {
+        if (old[dd.dataset.part] !== undefined && old[dd.dataset.part] !== dd.textContent) {
+          animate(dd, [{ transform: 'scale(1)' }, { transform: 'scale(1.45)' }, { transform: 'scale(1)' }], { duration: 380 });
         }
       }
+    });
+  }
 
-      gridContainer.appendChild(cell);
+  viewOf(index) {
+    return index === this.focus ? this.big : this.panels[index].view;
+  }
+
+  // ---------- movement ----------
+
+  marketRect(cardId) {
+    const button = this.market.querySelector(`[data-id="${cardId}"]`);
+    return button && rectOf(button);
+  }
+
+  // Point out the card a computer player has picked
+  async pick(state, card, player) {
+    this.draw(state, { locked: true, message: { title: `${player.name} takes ${card.name}` } });
+  }
+
+  // The state already holds the placed card: fly it in, then show what it scored.
+  // hold: wait for the score to be shown before the game goes on
+  async showPlacement(state, { player, card, from, awards, hold = true }) {
+    this.state = state;
+    this.locked = true;
+    this.lastCards[player] = card.id;
+    const slot = this.marketIds.indexOf(card.id);
+    if (slot >= 0) {
+      this.marketIds[slot] = null;
+      this.marketSlots[slot].replaceChildren();
     }
+    for (const button of this.market.querySelectorAll('.is-aside')) button.classList.remove('is-aside');
+    this.promptActions.replaceChildren();
+    this.drawGrids({ hide: card.id });
+    const view = this.viewOf(player);
+    await flyCard(card, from, view.rectOf(card.id), {
+      deckType: this.deckType, ticked: this.ticked.has(card.id), showBox: this.showNotes, face: view.face,
+    }, from?.dropped ? 180 : 420);
+    view.reveal(card.id);
+    this.drawScores();
+    this.sayAwards(state.players[player], card, awards);
+    const shown = view.flash(awards);
+    if (hold) await shown;
+  }
+
+  sayAwards(player, card, awards) {
+    if (!awards.length) return;
+    const name = { habitat: `${this.info.habitat} run`, diet: `${this.info.diet} run`, notes: 'Field Notes' };
+    const detail = ['habitat', 'diet', 'notes'].map(type => {
+      const sum = awards.filter(a => a.type === type).reduce((total, a) => total + a.points, 0);
+      return sum && `<span class="gain gain--${type}">${name[type]} +${sum}</span>`;
+    }).filter(Boolean).join('');
+    this.promptHtml = null;
+    const who = playerTag(this.state, player) === 'You' ? '' : `${player.name}: `;
+    this.promptText.innerHTML = `<strong>${who}${card.name}</strong><span class="prompt__detail">${detail}</span>`;
+  }
+
+  async sweepMarket() {
+    await Promise.all(this.marketSlots.map((slot, index) => slot.firstChild && animate(slot.firstChild,
+      [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-26px) scale(.94)' }], { duration: 220, delay: index * 30 })));
+    this.marketSlots.forEach(slot => slot.replaceChildren());
+    this.marketIds = this.marketIds.map(() => null);
+  }
+
+  // Put the keyboard where the player needs it next
+  moveFocus() {
+    if (!byKeyboard || this.locked || document.querySelector('dialog[open]')) return;
+    if (this.state.pendingCard) this.big.focus();
+    else this.market.querySelector('.market__card')?.focus();
+  }
+
+  // ---------- input ----------
+
+  clickMarket(id) {
+    if (this.dragged) { this.dragged = false; return; }
+    if (this.locked) return;
+    if (this.state.pendingCard?.id === id) this.handlers.onCancel();
+    else this.handlers.onTake(id);
+  }
+
+  // Drag and drop with a mouse or pen. Touch taps instead, so that a finger can scroll.
+  startDrag(event) {
+    const button = event.target.closest('.market__card');
+    this.dragged = false;
+    if (!button || this.locked || event.button !== 0 || event.pointerType === 'touch') return;
+    const id = Number(button.dataset.id);
+    const start = { x: event.clientX, y: event.clientY };
+    const box = rectOf(button);
+    let ghost = null;
+
+    const move = e => {
+      if (!ghost) {
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6) return;
+        this.dragged = true;
+        if (this.state.pendingCard?.id !== id) this.handlers.onTake(id);
+        ghost = h('div', { class: 'flight flight--drag' }, createCard(this.known.get(id), {
+          deckType: this.deckType, ticked: this.ticked.has(id), showBox: this.showNotes, face: box.width >= FULL_FACE_MIN ? 'full' : 'tile',
+        }));
+        Object.assign(ghost.style, { width: `${box.width}px`, height: `${box.height}px` });
+        document.body.append(ghost);
+        document.documentElement.classList.add('is-dragging');
+      }
+      ghost.style.left = `${box.left + e.clientX - start.x}px`;
+      ghost.style.top = `${box.top + e.clientY - start.y}px`;
+      ghost.classList.toggle('is-over', Boolean(this.big.previewAt(document.elementFromPoint(e.clientX, e.clientY))));
+    };
+    const stop = e => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      if (!ghost) return;
+      document.documentElement.classList.remove('is-dragging');
+      const from = rectOf(ghost);
+      const cell = e.type === 'pointerup' && this.big.previewAt(document.elementFromPoint(e.clientX, e.clientY));
+      ghost.remove();
+      // A click follows the drop only if it ends on the card it started from
+      setTimeout(() => { this.dragged = false; });
+      if (cell) this.handlers.onPlace(cell, { left: from.left, top: from.top, width: from.width, height: from.height, dropped: true });
+      else this.handlers.onCancel();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
+
+  gridArea() {
+    const cells = [...this.big.el.querySelectorAll('.grid__card, .grid__slot')].map(rectOf);
+    return {
+      left: Math.min(...cells.map(r => r.left)), top: Math.min(...cells.map(r => r.top)),
+      right: Math.max(...cells.map(r => r.right)), bottom: Math.max(...cells.map(r => r.bottom)),
+    };
+  }
+
+  openCard(card) {
+    this.zoom.hide();
+    openDialog({
+      title: card.name,
+      className: 'dialog--card',
+      body: cardDetails(card, this.deckType, this.ticked.has(card.id), this.showNotes),
+    });
+  }
+
+  openGrid(index) {
+    this.zoom.hide();
+    openGridDialog(this.state, index, {
+      lastCard: this.lastCards[index],
+      onOpen: (view, close) => { this.bigDialog = { index, view, close }; },
+      onClose: () => { this.bigDialog = null; },
+    });
+  }
+}
+
+// A player's grid at a readable size, in a dialog
+export function openGridDialog(state, index, { lastCard = null, onOpen, onClose } = {}) {
+  const player = state.players[index];
+  const showBox = state.fieldNotes.enabled;
+  const view = new GridView({
+    deckType: state.deckType,
+    mode: 'auto',
+    onCard: card => openDialog({
+      title: card.name, className: 'dialog--card',
+      body: cardDetails(card, state.deckType, state.fieldNotes.tickedCardIds.has(card.id), showBox),
+    }),
   });
-
-  // Refresh button
-  const refreshButton = container.querySelector('#refreshButton');
-  if (refreshButton) {
-    refreshButton.addEventListener('click', () => {
-      handlers.onRefreshMarket();
-    });
-  }
-
-  // Rules button
-  const gameRulesButton = container.querySelector('#gameRulesButton');
-  if (gameRulesButton) {
-    gameRulesButton.addEventListener('click', () => {
-      showRulesModal(container);
-    });
-  }
-
-  // Cancel button (deselect card during place phase)
-  const cancelButton = container.querySelector('#cancelButton');
-  if (cancelButton) {
-    cancelButton.addEventListener('click', () => {
-      handlers.onCancel?.();
-    });
-  }
-}
-
-// Render the end screen
-export function renderEndScreen(container, gameState, onRematch) {
-  const winner = getWinner(gameState);
-
-  const scoreboardHTML = gameState.players
-    .map((player, idx) => {
-      const score = getPlayerScore(gameState, idx);
-      const isWinner = winner.players.some(w => w.id === player.id);
-      const className = isWinner ? 'winner' : '';
-      return `
-        <div class="bl-scoreboard-entry ${className}">
-          <div class="bl-scoreboard-name">${player.name}${isWinner ? ' 🏆' : ''}</div>
-          <div class="bl-scoreboard-score">${score.total}</div>
-        </div>
-      `;
-    })
-    .join('');
-
-  container.innerHTML = `
-    <div class="bl-screen bl-end-screen">
-      <h1>${winner.isTie ? "It's a Tie!" : winner.players[0].name + ' Wins!'}</h1>
-      <p style="color: var(--color-text-muted); margin-bottom: 2rem;">
-        Final scores:
-      </p>
-
-      <div class="bl-scoreboard">
-        ${scoreboardHTML}
-      </div>
-
-      <button class="btn btn-primary" id="rematchButton">Play Again</button>
-    </div>
-  `;
-
-  const rematchButton = container.querySelector('#rematchButton');
-  rematchButton.addEventListener('click', onRematch);
-}
-
-// Update only the market display
-export function updateMarketDisplay(container, gameState) {
-  const marketContainer = container.querySelector('#marketContainer');
-  if (!marketContainer) return;
-
-  marketContainer.innerHTML = '';
-  gameState.market.forEach((card, index) => {
-    const isTicked = gameState.fieldNotes.tickedCardIds.has(card.id);
-    const cardHtml = renderMarketCard(card, index, isTicked);
-    const cardElement = document.createElement('div');
-    cardElement.innerHTML = cardHtml;
-    marketContainer.appendChild(cardElement.firstElementChild);
+  const dialog = openDialog({
+    title: `${player.name}’s grid`,
+    className: 'dialog--grid',
+    body: h('div', {}, scoreStrip(getPlayerScore(state, index), state.deckType, showBox), h('div', { class: 'well' }, view.el)),
+    onClose: () => { view.destroy(); onClose?.(); },
   });
+  view.update({ grid: player.grid, ticked: state.fieldNotes.tickedCardIds, showBox, lastCard });
+  onOpen?.(view, dialog.close);
 }
 
-// Update only the grid display
-export function updateGridDisplay(container, gameState, handlers) {
-  const gridContainer = container.querySelector('#gridContainer');
-  if (!gridContainer) return;
-
-  const highlighted = getHighlightedCells(gameState.players[gameState.currentPlayerIndex].grid);
-
-  gridContainer.innerHTML = '';
-  for (let i = 0; i < 30; i++) {
-    const cell = document.createElement('div');
-    const card = gameState.players[gameState.currentPlayerIndex].grid[i];
-
-    if (card) {
-      const isTicked = gameState.fieldNotes.tickedCardIds.has(card.id);
-      const cardHtml = renderGridCard(card, isTicked);
-      cell.innerHTML = cardHtml;
-      cell.classList.add('bl-grid-cell', 'has-card');
-
-      const highlightedEntry = highlighted.find(h => h.cellIndex === i);
-      if (highlightedEntry) {
-        if (highlightedEntry.types.includes('habitat') && highlightedEntry.types.includes('diet')) {
-          cell.classList.add('highlighted-both');
-        } else if (highlightedEntry.types.includes('diet')) {
-          cell.classList.add('highlighted-diet');
-        } else if (highlightedEntry.types.includes('habitat')) {
-          cell.classList.add('highlighted-habitat');
-        }
-      }
-    } else {
-      cell.classList.add('bl-grid-cell');
-      if (gameState.gamePhase === 'place') {
-        const validCells = handlers.getValidPlacementCells();
-        if (validCells.includes(i)) {
-          cell.classList.add('valid-placement');
-          cell.addEventListener('click', () => handlers.onPlaceCard(i));
-        }
-      }
-    }
-
-    gridContainer.appendChild(cell);
-  }
-}
-
-// Update only the score display
-export function updateScoreDisplay(container, gameState) {
-  const scoreDisplay = container.querySelector('.bl-score-display');
-  if (!scoreDisplay) return;
-
-  const score = getPlayerScore(gameState, gameState.currentPlayerIndex);
-  scoreDisplay.textContent = `Score: ${score.total}`;
-
-  // Update info panel
-  const infoPanel = container.querySelector('.bl-info-panel');
-  if (infoPanel) {
-    const scoreBreakdown = infoPanel.querySelector('.bl-score-breakdown');
-    if (scoreBreakdown) {
-      const lines = scoreBreakdown.querySelectorAll('.bl-score-line');
-      if (lines[0]) lines[0].innerHTML = `<span class="bl-score-label">Habitat Runs:</span><span>${score.habitatScore}</span>`;
-      if (lines[1]) lines[1].innerHTML = `<span class="bl-score-label">Diet Runs:</span><span>${score.dietScore}</span>`;
-      if (gameState.fieldNotes.enabled && lines[2]) {
-        lines[2].innerHTML = `<span class="bl-score-label">Field Notes:</span><span>${score.fieldNotesScore}</span>`;
-        if (lines[3]) {
-          lines[3].innerHTML = `<span>Total:</span><span>${score.total}</span>`;
-        }
-      } else if (lines[2]) {
-        lines[2].innerHTML = `<span>Total:</span><span>${score.total}</span>`;
-      }
-    }
-  }
-}
-
-// Update deck info
-export function updateDeckInfo(container, gameState) {
-  const deckInfo = container.querySelector('.bl-deck-info');
-  if (deckInfo) {
-    deckInfo.innerHTML = `
-      Deck: ${gameState.deck.length}<br>
-      Market: ${gameState.market.length}
-    `;
-  }
-
-  const progressValue = container.querySelector('.bl-info-value');
-  if (progressValue) {
-    const infoDivs = container.querySelectorAll('.bl-info-section');
-    if (infoDivs[1]) {
-      infoDivs[1].querySelector('.bl-info-value').textContent = `${gameState.turnsCompleted} / 20`;
-    }
-  }
-}
-
-// Show error/message modal
-function showMessageModal(title, message) {
-  const modal = document.createElement('div');
-  modal.className = 'bl-modal';
-  modal.innerHTML = `
-    <div class="bl-modal-overlay"></div>
-    <div class="bl-modal-content bl-message-modal">
-      <div class="bl-modal-header">
-        <h2>${title}</h2>
-        <button class="bl-modal-close">&times;</button>
-      </div>
-      <div class="bl-modal-body">
-        <p>${message}</p>
-      </div>
-      <div class="bl-modal-footer">
-        <button class="btn btn-primary bl-modal-ok">OK</button>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild(modal);
-
-  const closeBtn = modal.querySelector('.bl-modal-close');
-  const okBtn = modal.querySelector('.bl-modal-ok');
-  const overlay = modal.querySelector('.bl-modal-overlay');
-
-  function closeModal() {
-    modal.remove();
-  }
-
-  closeBtn.addEventListener('click', closeModal);
-  okBtn.addEventListener('click', closeModal);
-  overlay.addEventListener('click', closeModal);
-}
-
-// Show rules modal
-function showRulesModal(container) {
-  const modal = document.createElement('div');
-  modal.className = 'bl-modal';
-  modal.innerHTML = `
-    <div class="bl-modal-overlay"></div>
-    <div class="bl-modal-content">
-      <div class="bl-modal-header">
-        <h2>Rules</h2>
-        <button class="bl-modal-close">&times;</button>
-      </div>
-      <div class="bl-modal-body">
-        <h3>Objective</h3>
-        <p>Draft cards and place them in your 6×5 grid to create runs of matching symbols and score points.</p>
-
-        <h3>Setup</h3>
-        <p>Each player gets a 6×5 grid (30 cells). Cards are drafted from a shared market of 5 cards. Every player will draft and place exactly 20 cards, leaving 10 empty cells.</p>
-
-        <h3>Turn Structure</h3>
-        <ol>
-          <li><strong>Draft:</strong> Take 1 card from the market</li>
-          <li><strong>Place:</strong> Place the card in your grid adjacent to an existing card (first card can go anywhere)</li>
-          <li><strong>Refill:</strong> Market refills to 5 cards from the deck</li>
-        </ol>
-
-        <h3>Market Refresh</h3>
-        <p>If 3+ cards in the market share the same symbol, you may clear the entire market and refill it before drafting (optional).</p>
-
-        <h3>Scoring</h3>
-        <p><strong>Runs of 4+:</strong> Score 1 point for every group of 4+ adjacent cards in a row or column that share the same habitat or diet symbol. Overlapping runs count separately (a row of 5 matching = 2 points).</p>
-        <p><strong>Wild Cards:</strong> Wild habitat cards match any habitat symbol. Wild diet cards match any diet symbol. Wilds cannot form runs by themselves.</p>
-        <p><strong>Field Notes Bonus:</strong> If enabled, score 1 bonus point for each complete row or column where all cards have been ticked (marked as cards you've seen).</p>
-
-        <h3>Game End</h3>
-        <p>Game ends when the deck is empty and all market cards are taken. Highest score wins!</p>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild(modal);
-
-  const closeBtn = modal.querySelector('.bl-modal-close');
-  const overlay = modal.querySelector('.bl-modal-overlay');
-
-  function closeModal() {
-    modal.remove();
-  }
-
-  closeBtn.addEventListener('click', closeModal);
-  overlay.addEventListener('click', closeModal);
+// Market cards wear the tile face when they are too narrow for the printed name
+function setTileFace(button, marketWidth) {
+  const tile = button.clientWidth < FULL_FACE_MIN && marketWidth > 0;
+  button.firstChild.classList.toggle('card--tile', tile);
+  button.firstChild.classList.toggle('card--full', !tile);
 }

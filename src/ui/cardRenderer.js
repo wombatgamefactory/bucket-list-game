@@ -1,76 +1,66 @@
-// Bucket List: Card Rendering
-// Converts card objects to styled HTML using sprite sheet
+// Cards.
+// createCard() builds one element that can wear three faces, so a card can fly from one
+// place to another and change face on the way:
+//   real: the printed card as it is, with the tick in its own box (large views)
+//   full: the card redrawn for small sizes: name, picture, large symbols and tick box
+//   tile: picture and symbols only, for small boards and phones; any shape
 
-// Sprite sheet configuration (10 columns × 10 rows = 100 cards)
-// Each card in sprite sheet is 88 × 64 pixels (aspect ratio 88:63.5)
-const SPRITE_CONFIG = {
-  cols: 10,
-  rows: 10,
-  cardWidth: 88,  // pixels in sprite sheet
-  cardHeight: 64, // pixels in sprite sheet (63.5 rounded up)
-};
+import { SYMBOL_ICONS, cardImage } from './symbols.js';
+import { getSymbol, WILD } from '../engine/scoring.js';
+import { h } from './dom.js';
+import { ICONS } from './icons.js';
+import { deckInfo } from './decks.js';
 
-export function getSpritePosition(cardId) {
-  const col = (cardId - 1) % SPRITE_CONFIG.cols;
-  const row = Math.floor((cardId - 1) / SPRITE_CONFIG.cols);
-  const x = col * SPRITE_CONFIG.cardWidth;
-  const y = row * SPRITE_CONFIG.cardHeight;
-  return { x, y };
+export const CARD_RATIO = 514 / 369;
+export const FULL_FACE_MIN = 96; // narrower than this, a name can't be read
+
+export const symbolIcon = (card, type, deckType) => SYMBOL_ICONS[deckType][type][getSymbol(card, type)];
+
+export function symbolName(symbol, type, deckType) {
+  if (symbol !== WILD) return symbol;
+  return `Wild: any ${deckInfo(deckType)[type].toLowerCase()}`;
 }
 
-export function renderCard(card, isTicked = false, isMarket = false, deckType = 'australian') {
-  const pos = getSpritePosition(card.id);
-  let spriteUrl = 'images/bucket_list_australian_birds_cards.png';
-  if (deckType === 'british') {
-    spriteUrl = 'images/bucket_list_british_birds_cards.png';
-  } else if (deckType === 'london') {
-    spriteUrl = 'images/bucket_list_london_travel_cards.png';
-  }
-
-  const tickClass = isTicked ? ' bl-card__tick--ticked' : '';
-
-  // For market cards, use larger display size; for grid cards, use smaller
-  // Maintain 88:63.5 aspect ratio (landscape) - always show complete card
-  const ratio = 63.5 / 88;
-  const displayWidth = isMarket ? 280 : 180;
-  const displayHeight = Math.round(displayWidth * ratio);
-
-  // Scale factor to enlarge cards while keeping them isolated
-  const scaleFactor = displayWidth / SPRITE_CONFIG.cardWidth;
-
-  // Scaled sprite sheet dimensions
-  const scaledSpriteWidth = SPRITE_CONFIG.cols * SPRITE_CONFIG.cardWidth * scaleFactor;
-  const scaledSpriteHeight = SPRITE_CONFIG.rows * SPRITE_CONFIG.cardHeight * scaleFactor;
-
-  // Scaled position (each card takes up displayWidth/displayHeight space)
-  const scaledPosX = pos.x * scaleFactor;
-  const scaledPosY = pos.y * scaleFactor;
-
-  // Tick size proportional to card size (checkbox is roughly 8% of card width)
-  const tickSize = Math.round(displayWidth * 0.08);
-
-  return `
-    <div class="bl-card ${isMarket ? 'bl-card--market' : 'bl-card--grid'}" data-card-id="${card.id}">
-      <div class="bl-card__sprite" style="
-        background-image: url('${spriteUrl}');
-        background-position: ${-scaledPosX}px ${-scaledPosY}px;
-        background-size: ${scaledSpriteWidth}px ${scaledSpriteHeight}px;
-        width: ${displayWidth}px;
-        height: ${displayHeight}px;
-        background-repeat: no-repeat;
-      "></div>
-      ${isTicked ? `<div class="bl-card__tick${tickClass}" style="width: ${tickSize}px; height: ${tickSize}px; font-size: ${tickSize * 0.6}px;">✓</div>` : ''}
-    </div>
-  `;
+// "Galah, Wild: any habitat, Seeds & Grain, ticked", for screen readers
+export function cardLabel(card, deckType, ticked = false) {
+  const symbols = ['habitat', 'diet'].map(type => symbolName(getSymbol(card, type), type, deckType));
+  return [card.name, ...symbols, ticked && 'ticked'].filter(Boolean).join(', ');
 }
 
-// Render a card for grid display (smaller)
-export function renderGridCard(card, isTicked = false, deckType = 'australian') {
-  return renderCard(card, isTicked, false, deckType);
+export function createCard(card, { deckType, ticked = false, showBox = true, face = 'full' }) {
+  const el = h('div', {
+    class: `card card--${face} card--${deckType}${ticked ? ' is-ticked' : ''}${showBox ? ' has-box' : ''}`,
+    'data-card-id': card.id,
+  });
+  el.innerHTML = `
+    <img class="card__art" src="${cardImage(deckType, card.id)}" alt="" draggable="false" decoding="async">
+    <span class="card__name"></span>
+    <span class="card__foot"></span>
+    <img class="card__symbol card__symbol--habitat" src="${symbolIcon(card, 'habitat', deckType)}" alt="" draggable="false">
+    <img class="card__symbol card__symbol--diet" src="${symbolIcon(card, 'diet', deckType)}" alt="" draggable="false">
+    <span class="card__box">${ticked ? ICONS.tick : ''}</span>`;
+  const name = el.querySelector('.card__name');
+  name.textContent = card.name;
+  name.style.setProperty('--letters', Math.max(12, card.name.length)); // long names are set smaller
+  return el;
 }
 
-// Render a card for market display
-export function renderMarketCard(card, cardIndex, isTicked = false, deckType = 'australian') {
-  const html = renderCard(card, isTicked, true, deckType);
-  return html.replace('class="bl-card', `class="bl-market-card bl-card" data-market-index="${cardIndex}"`);
+export function setFace(el, face) {
+  for (const name of ['real', 'full', 'tile']) el.classList.toggle(`card--${name}`, name === face);
+}
+
+// The large view: the printed card with its symbols spelt out underneath
+export function cardDetails(card, deckType, ticked, showTicks) {
+  const info = deckInfo(deckType);
+  const line = type => `
+    <li class="card-view__line card-view__line--${type}">
+      <img src="${symbolIcon(card, type, deckType)}" alt="">
+      <span><b>${info[type]}</b>${symbolName(getSymbol(card, type), type, deckType)}</span>
+    </li>`;
+  const view = h('div', { class: 'card-view' });
+  view.append(createCard(card, { deckType, ticked, face: 'real' }));
+  view.insertAdjacentHTML('beforeend', `
+    <ul class="card-view__lines">${line('habitat')}${line('diet')}</ul>
+    ${showTicks && ticked ? `<p class="card-view__note">${ICONS.notes} Ticked: it counts for Field Notes.</p>` : ''}`);
+  return view;
 }
